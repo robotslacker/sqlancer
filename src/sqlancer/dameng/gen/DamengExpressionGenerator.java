@@ -217,16 +217,19 @@ public final class DamengExpressionGenerator
     private DamengExpression generateScalarSubquery(DamengCompositeDataType type, int depth) {
         DamengTable aliased = randomAliasedTable();
         DamengExpressionGenerator inner = subqueryGenerator(aliased, Randomly.getBoolean());
+        // the aggregate's argument refers to the enclosing query's columns only if that cannot crash the server
+        // (robotslacker/sqlancer#8)
+        DamengExpressionGenerator aggregated = DamengBugs.bug8 ? subqueryGenerator(aliased, false) : inner;
         DamengExpression fetch;
         if (type.getType() == DamengDataType.INT && Randomly.getBoolean()) {
             fetch = Randomly.getBoolean() ? new DamengKeyword("COUNT(*)")
-                    : function("COUNT", inner.generateExpression(getRandomType(), depth + 1));
+                    : function("COUNT", aggregated.generateExpression(getRandomType(), depth + 1));
         } else {
             List<String> names = new ArrayList<>(List.of("MAX", "MIN"));
             if (type.getType().isNumeric()) {
                 names.add("SUM");
             }
-            fetch = function(Randomly.fromList(names), inner.generateExpression(type, depth + 1));
+            fetch = function(Randomly.fromList(names), aggregated.generateExpression(type, depth + 1));
         }
         return DamengSubquery.scalar(subquerySelect(aliased, inner, fetch, depth));
     }
