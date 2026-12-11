@@ -24,6 +24,11 @@ public final class DamengBugs {
     // spaces ('' and ' '); string constants get no trailing spaces, so that such pairs are rare
     public static boolean bug7 = true;
 
+    // https://github.com/robotslacker/sqlancer/issues/8: a UNION ALL of queries on a DISTINCT view of a constant, with
+    // a
+    // correlated scalar subquery on the view, crashes the server (signal 11); views are made without DISTINCT
+    public static boolean bug8 = true;
+
     private DamengBugs() {
     }
 

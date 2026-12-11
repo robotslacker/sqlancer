@@ -8,6 +8,7 @@ import sqlancer.Randomly;
 import sqlancer.common.query.ExpectedErrors;
 import sqlancer.common.query.SQLQueryAdapter;
 import sqlancer.common.schema.AbstractTables;
+import sqlancer.dameng.DamengBugs;
 import sqlancer.dameng.DamengErrors;
 import sqlancer.dameng.DamengProvider.DamengGlobalState;
 import sqlancer.dameng.DamengSchema.DamengColumn;
@@ -41,7 +42,7 @@ public final class DamengViewGenerator {
         boolean distinct = false;
         DamengExpressionGenerator plain = new DamengExpressionGenerator(globalState).setColumns(columns);
         if (Randomly.getBoolean()) {
-            distinct = Randomly.getBooleanWithRatherLowProbability();
+            distinct = !DamengBugs.bug8 && Randomly.getBooleanWithRatherLowProbability();
             for (int i = 0; i < nrColumns; i++) {
                 fetch.add(plain.generateExpression(DamengCompositeDataType.getRandomStorable()));
             }
