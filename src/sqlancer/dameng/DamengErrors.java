@@ -23,6 +23,8 @@ public final class DamengErrors {
         errors.add("Invalid description item of extent");
         // datetime arithmetic out of range: DATE '9999-12-31' + 1, ADD_MONTHS(DATE '9999-12-01', 1)
         errors.add("Datetime overflow"); // [-6112]
+        // [-6166], instead of "Datetime overflow", for some overflows in an uncorrelated subquery over a view
+        errors.add("SSS exec abort");
         errors.add("year must be between"); // [-6132] year must be between -4713 and +9999, and not be 0
         errors.add("Invalid datetime value"); // [-6118]
         return errors;

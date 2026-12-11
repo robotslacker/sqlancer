@@ -70,6 +70,8 @@ public final class DamengExpressionGenerator
     private List<DamengColumn> aggregateColumns;
     // set by getRandomJoinClauses when the query has an outer join and robotslacker/sqlancer#11 / #12 are open
     private boolean noSubqueriesForOuterJoin;
+    // robotslacker/sqlancer#16: no LIKE in the ON clause of an outer join with a view
+    private boolean noLike;
 
     private enum PredicateExpression {
         LOGICAL, NOT, COMPARISON, IS_NULL, BETWEEN, IN, LIKE, BOOLEAN_VALUE
@@ -221,7 +223,10 @@ public final class DamengExpressionGenerator
     // rows"), so it always selects an aggregate
     private DamengExpression generateScalarSubquery(DamengCompositeDataType type, int depth) {
         DamengTable aliased = randomAliasedTable();
-        DamengExpressionGenerator inner = subqueryGenerator(aliased, Randomly.getBoolean());
+        // robotslacker/sqlancer#15: MIN/MAX read from an index under a correlated "outer.c < inner.c" whose outer value
+        // is NULL return a value; correlated scalar subqueries use COUNT or SUM only
+        boolean correlated = Randomly.getBoolean() && !(DamengBugs.bug15 && !type.getType().isNumeric());
+        DamengExpressionGenerator inner = subqueryGenerator(aliased, correlated);
         // the aggregate's argument refers to the enclosing query's columns only if that cannot crash the server
         // (robotslacker/sqlancer#8)
         DamengExpressionGenerator aggregated = DamengBugs.bug8 ? subqueryGenerator(aliased, false) : inner;
@@ -230,7 +235,10 @@ public final class DamengExpressionGenerator
             fetch = Randomly.getBoolean() ? new DamengKeyword("COUNT(*)")
                     : function("COUNT", aggregated.generateExpression(getRandomType(), depth + 1));
         } else {
-            List<String> names = new ArrayList<>(List.of("MAX", "MIN"));
+            List<String> names = new ArrayList<>();
+            if (!(DamengBugs.bug15 && correlated)) {
+                names.addAll(List.of("MAX", "MIN"));
+            }
             if (type.getType().isNumeric()) {
                 names.add("SUM");
             }
@@ -296,7 +304,11 @@ public final class DamengExpressionGenerator
     private DamengExpression generatePredicate(int depth) {
         DamengCompositeDataType operandType = getRandomType();
         DamengCompositeDataType predicate = type(DamengDataType.PREDICATE);
-        switch (Randomly.fromOptions(PredicateExpression.values())) {
+        PredicateExpression kind = Randomly.fromOptions(PredicateExpression.values());
+        if (noLike && kind == PredicateExpression.LIKE) {
+            kind = PredicateExpression.COMPARISON;
+        }
+        switch (kind) {
         case LOGICAL:
             return new DamengBinaryOperation(generateExpression(predicate, depth + 1),
                     generateExpression(predicate, depth + 1), DamengBinaryLogicalOperator.getRandom());
@@ -664,6 +676,8 @@ public final class DamengExpressionGenerator
             if (DamengBugs.bug11 && joinType != DamengJoin.JoinType.CROSS && joinType != DamengJoin.JoinType.INNER) {
                 noSubqueriesForOuterJoin = true;
             }
+            joinGen.noLike = DamengBugs.bug16 && joinType != DamengJoin.JoinType.CROSS
+                    && joinType != DamengJoin.JoinType.INNER && (left.isView() || right.isView());
             DamengExpression on = joinType == DamengJoin.JoinType.CROSS ? null : joinGen.generatePredicate();
             joins.add(new DamengJoin(new DamengTableReference(left), new DamengTableReference(right), joinType, on));
         }

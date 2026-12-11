@@ -60,6 +60,15 @@ public final class DamengBugs {
     // constant-false WHERE is ignored (COUNT(*) is 1); view WHERE clauses refer to a column
     public static boolean bug14 = true;
 
+    // https://github.com/robotslacker/sqlancer/issues/15: with an index, a correlated MIN/MAX(...) WHERE outer.c <
+    // inner.c returns a value when outer.c is NULL; correlated scalar subqueries use COUNT or SUM only
+    public static boolean bug15 = true;
+
+    // https://github.com/robotslacker/sqlancer/issues/16: UNION ALL of view RIGHT JOIN ... ON ... LIKE ... queries
+    // gives
+    // wrong rows (TLP partitions); outer joins with a view get no LIKE in their ON clause
+    public static boolean bug16 = true;
+
     private DamengBugs() {
     }
 
