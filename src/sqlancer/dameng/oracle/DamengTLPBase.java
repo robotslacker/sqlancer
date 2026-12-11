@@ -30,6 +30,7 @@ public abstract class DamengTLPBase extends TernaryLogicPartitioningOracleBase<D
     protected DamengExpressionGenerator predicateGen;
     protected List<DamengColumn> targetColumns;
     protected DamengSelect select;
+    protected boolean targetHasView;
 
     protected DamengTLPBase(DamengGlobalState state) {
         super(state);
@@ -42,6 +43,7 @@ public abstract class DamengTLPBase extends TernaryLogicPartitioningOracleBase<D
         AbstractTables<DamengTable, DamengColumn> targetTables = TestOracleUtils
                 .getRandomTableNonEmptyTables(state.getSchema());
         targetColumns = targetTables.getColumns();
+        targetHasView = targetTables.getTables().stream().anyMatch(t -> t.isView());
         gen = new DamengExpressionGenerator(state).setTablesAndColumns(targetTables);
         predicateGen = gen;
         select = new DamengSelect();

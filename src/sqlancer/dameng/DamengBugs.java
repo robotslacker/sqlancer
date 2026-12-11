@@ -52,7 +52,8 @@ public final class DamengBugs {
     public static boolean bug11 = true;
 
     // https://github.com/robotslacker/sqlancer/issues/13: HAVING ('a' || MAX('b')) IS NOT NULL on a grouped view fails
-    // with [-2612] Internal error; aggregate arguments refer to a column where possible
+    // with [-2612] Internal error; aggregate arguments refer to a column where possible, and TLP_HAVING
+    // skips queries on views
     public static boolean bug13 = true;
 
     // https://github.com/robotslacker/sqlancer/issues/14: on an aggregate view whose WHERE is constant false, an outer

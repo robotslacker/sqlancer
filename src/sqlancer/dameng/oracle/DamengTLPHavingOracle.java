@@ -5,7 +5,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import sqlancer.ComparatorHelper;
+import sqlancer.IgnoreMeException;
 import sqlancer.Randomly;
+import sqlancer.dameng.DamengBugs;
 import sqlancer.dameng.DamengProvider.DamengGlobalState;
 import sqlancer.dameng.DamengSchema.DamengColumn;
 import sqlancer.dameng.DamengSchema.DamengCompositeDataType;
@@ -26,6 +28,9 @@ public class DamengTLPHavingOracle extends DamengTLPBase {
     @Override
     public void check() throws SQLException {
         super.check();
+        if (DamengBugs.bug13 && targetHasView) {
+            throw new IgnoreMeException();
+        }
         if (Randomly.getBoolean()) {
             select.setWhereClause(gen.generatePredicate());
         }
