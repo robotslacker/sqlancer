@@ -33,6 +33,7 @@ public class DamengProvider extends SQLProviderAdapter<DamengProvider.DamengGlob
 
     public static final String DEFAULT_HOST = "localhost";
     public static final int DEFAULT_PORT = 5236;
+    private static final int SCHEMA_DDL_ATTEMPTS = 10;
 
     public DamengProvider() {
         super(DamengGlobalState.class, DamengOptions.class);
@@ -119,18 +120,53 @@ public class DamengProvider extends SQLProviderAdapter<DamengProvider.DamengGlob
         globalState.getState().logStatement("-- DM schema " + schemaName);
         loadDriver();
         Connection con = DriverManager.getConnection(url, options.getUserName(), options.getPassword());
-        try (Statement s = con.createStatement()) {
-            try {
-                s.execute("DROP SCHEMA " + schemaName + " CASCADE");
-            } catch (SQLException e) {
-                // the schema does not exist yet
-            }
-            s.execute("CREATE SCHEMA " + schemaName);
-            s.execute("SET SCHEMA " + schemaName);
+        try {
+            recreateSchema(con, schemaName);
+        } catch (SQLException | RuntimeException e) {
+            con.close();
+            throw e;
         }
         globalState.getState().logStatement("CREATE SCHEMA " + schemaName);
         globalState.getState().logStatement("SET SCHEMA " + schemaName);
         return new SQLConnection(con);
+    }
+
+    // Drops and re-creates the schema of a database. Threads that do this at the same time can deadlock in DM's data
+    // dictionary ("Deadlock" from CREATE SCHEMA or DROP SCHEMA; DM detects it and aborts one of them), so a deadlock is
+    // retried after a random pause, and after the last attempt the database is skipped rather than reported.
+    private static void recreateSchema(Connection con, String schemaName) throws SQLException {
+        for (int attempt = 1;; attempt++) {
+            try (Statement s = con.createStatement()) {
+                try {
+                    s.execute("DROP SCHEMA " + schemaName + " CASCADE");
+                } catch (SQLException e) {
+                    if (isDeadlock(e)) {
+                        throw e;
+                    }
+                    // otherwise the schema does not exist yet
+                }
+                s.execute("CREATE SCHEMA " + schemaName);
+                s.execute("SET SCHEMA " + schemaName);
+                return;
+            } catch (SQLException e) {
+                if (!isDeadlock(e)) {
+                    throw e;
+                }
+                if (attempt == SCHEMA_DDL_ATTEMPTS) {
+                    throw new IgnoreMeException();
+                }
+                try {
+                    Thread.sleep(Randomly.getNotCachedInteger(50, 500 * attempt));
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new IgnoreMeException();
+                }
+            }
+        }
+    }
+
+    private static boolean isDeadlock(SQLException e) {
+        return e.getMessage() != null && e.getMessage().contains("Deadlock");
     }
 
     /**

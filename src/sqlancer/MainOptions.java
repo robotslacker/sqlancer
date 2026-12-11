@@ -181,10 +181,9 @@ public class MainOptions {
     }
 
     public boolean logExecutionTime() {
-        if (!logEachSelect) {
-            throw new AssertionError();
-        }
-        return logExecutionTime;
+        // execution times are written to the log of each statement, so there is nothing to log them to without it
+        // (this used to throw, which made --log-each-select false unusable: every statement asks)
+        return logEachSelect && logExecutionTime;
     }
 
     public boolean loggerPrintFailed() {
