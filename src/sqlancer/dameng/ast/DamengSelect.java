@@ -1,5 +1,6 @@
 package sqlancer.dameng.ast;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -13,6 +14,7 @@ public class DamengSelect extends SelectBase<DamengExpression>
         implements DamengExpression, Select<DamengJoin, DamengExpression, DamengTable, DamengColumn> {
 
     private boolean isDistinct;
+    private List<DamengCommonTableExpression> withClause = new ArrayList<>();
 
     public void setDistinct(boolean isDistinct) {
         this.isDistinct = isDistinct;
@@ -20,6 +22,14 @@ public class DamengSelect extends SelectBase<DamengExpression>
 
     public boolean isDistinct() {
         return isDistinct;
+    }
+
+    public List<DamengCommonTableExpression> getWithClause() {
+        return withClause;
+    }
+
+    public void setWithClause(List<DamengCommonTableExpression> withClause) {
+        this.withClause = withClause;
     }
 
     @Override

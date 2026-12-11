@@ -44,7 +44,8 @@ public final class DamengViewGenerator {
         if (Randomly.getBoolean()) {
             distinct = !DamengBugs.bug8 && Randomly.getBooleanWithRatherLowProbability();
             for (int i = 0; i < nrColumns; i++) {
-                fetch.add(viewColumn(plain));
+                fetch.add(Randomly.getBooleanWithRatherLowProbability() ? plain.generateWindowFunction()
+                        : viewColumn(plain));
             }
         } else {
             List<DamengColumn> groupColumns = Randomly.getBooleanWithRatherLowProbability() ? List.of()

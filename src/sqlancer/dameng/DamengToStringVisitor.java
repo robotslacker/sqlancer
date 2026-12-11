@@ -2,6 +2,7 @@ package sqlancer.dameng;
 
 import sqlancer.common.ast.newast.NewToStringVisitor;
 import sqlancer.dameng.ast.DamengCaseOperation;
+import sqlancer.dameng.ast.DamengCommonTableExpression;
 import sqlancer.dameng.ast.DamengConstant;
 import sqlancer.dameng.ast.DamengExpression;
 import sqlancer.dameng.ast.DamengExtract;
@@ -9,6 +10,7 @@ import sqlancer.dameng.ast.DamengJoin;
 import sqlancer.dameng.ast.DamengKeyword;
 import sqlancer.dameng.ast.DamengSelect;
 import sqlancer.dameng.ast.DamengSubquery;
+import sqlancer.dameng.ast.DamengWindowFunction;
 
 public class DamengToStringVisitor extends NewToStringVisitor<DamengExpression> {
 
@@ -37,6 +39,8 @@ public class DamengToStringVisitor extends NewToStringVisitor<DamengExpression> 
             sb.append(")");
         } else if (expr instanceof DamengSubquery) {
             visit((DamengSubquery) expr);
+        } else if (expr instanceof DamengWindowFunction) {
+            visit((DamengWindowFunction) expr);
         } else if (expr instanceof DamengKeyword) {
             sb.append(((DamengKeyword) expr).getKeyword());
         } else {
@@ -106,7 +110,48 @@ public class DamengToStringVisitor extends NewToStringVisitor<DamengExpression> 
         }
     }
 
+    private void visit(DamengWindowFunction w) {
+        sb.append(w.getName());
+        sb.append("(");
+        if (w.getArgs() == null) {
+            sb.append("*");
+        } else {
+            visit(w.getArgs());
+        }
+        sb.append(") OVER (");
+        if (!w.getPartitionBy().isEmpty()) {
+            sb.append("PARTITION BY ");
+            visit(w.getPartitionBy());
+        }
+        if (!w.getOrderBy().isEmpty()) {
+            if (!w.getPartitionBy().isEmpty()) {
+                sb.append(" ");
+            }
+            sb.append("ORDER BY ");
+            visit(w.getOrderBy());
+        }
+        if (w.getFrame() != null) {
+            sb.append(" ");
+            sb.append(w.getFrame());
+        }
+        sb.append(")");
+    }
+
     private void visit(DamengSelect select) {
+        if (!select.getWithClause().isEmpty()) {
+            sb.append("WITH ");
+            for (int i = 0; i < select.getWithClause().size(); i++) {
+                DamengCommonTableExpression cte = select.getWithClause().get(i);
+                if (i != 0) {
+                    sb.append(", ");
+                }
+                sb.append(cte.getTable().getName());
+                sb.append(" AS (");
+                visit(cte.getBody());
+                sb.append(")");
+            }
+            sb.append(" ");
+        }
         sb.append("SELECT ");
         if (select.isDistinct()) {
             sb.append("DISTINCT ");

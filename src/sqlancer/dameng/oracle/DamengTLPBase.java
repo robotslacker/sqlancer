@@ -42,11 +42,13 @@ public abstract class DamengTLPBase extends TernaryLogicPartitioningOracleBase<D
     public void check() throws SQLException {
         AbstractTables<DamengTable, DamengColumn> targetTables = TestOracleUtils
                 .getRandomTableNonEmptyTables(state.getSchema());
-        targetColumns = targetTables.getColumns();
-        targetHasView = targetTables.getTables().stream().anyMatch(t -> t.isView());
         gen = new DamengExpressionGenerator(state).setTablesAndColumns(targetTables);
+        // the columns of the tables, and of the common table expressions the generator adds
+        targetColumns = gen.getColumns();
+        select = gen.generateSelect();
+        targetHasView = targetTables.getTables().stream().anyMatch(t -> t.isView())
+                || !select.getWithClause().isEmpty();
         predicateGen = gen;
-        select = new DamengSelect();
         select.setJoinClauses(gen.getRandomJoinClauses());
         select.setFromList(gen.getTableRefs());
     }

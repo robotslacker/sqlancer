@@ -30,6 +30,7 @@ import sqlancer.dameng.ast.DamengBinaryOperation.DamengLikeOperator;
 import sqlancer.dameng.ast.DamengBinaryOperation.DamengStringOperator;
 import sqlancer.dameng.ast.DamengCaseOperation;
 import sqlancer.dameng.ast.DamengColumnReference;
+import sqlancer.dameng.ast.DamengCommonTableExpression;
 import sqlancer.dameng.ast.DamengConstant;
 import sqlancer.dameng.ast.DamengExpression;
 import sqlancer.dameng.ast.DamengExtract;
@@ -44,6 +45,7 @@ import sqlancer.dameng.ast.DamengUnaryPostfixOperation;
 import sqlancer.dameng.ast.DamengUnaryPostfixOperation.DamengUnaryPostfixOperator;
 import sqlancer.dameng.ast.DamengUnaryPrefixOperation;
 import sqlancer.dameng.ast.DamengUnaryPrefixOperation.DamengUnaryPrefixOperator;
+import sqlancer.dameng.ast.DamengWindowFunction;
 
 /**
  * A typed expression generator. Every operand has the type its operator expects, so that a query should never fail on
@@ -72,6 +74,8 @@ public final class DamengExpressionGenerator
     private boolean noSubqueriesForOuterJoin;
     // robotslacker/sqlancer#16: no LIKE in the ON clause of an outer join with a view
     private boolean noLike;
+    // the WITH clause of the queries generated after setTablesAndColumns, whose tables are among the query's tables
+    private List<DamengCommonTableExpression> commonTableExpressions = new ArrayList<>();
 
     private enum PredicateExpression {
         LOGICAL, NOT, COMPARISON, IS_NULL, BETWEEN, IN, LIKE, BOOLEAN_VALUE
@@ -639,11 +643,186 @@ public final class DamengExpressionGenerator
         return new DamengUnaryPostfixOperation(asValue, DamengUnaryPostfixOperator.IS_NULL);
     }
 
+    /**
+     * Sets the tables of the next query, to which it adds, now and then, one or two common table expressions (see
+     * generateSelect).
+     */
     @Override
     public DamengExpressionGenerator setTablesAndColumns(AbstractTables<DamengTable, DamengColumn> tables) {
-        this.columns = tables.getColumns();
+        this.columns = new ArrayList<>(tables.getColumns());
         this.tables = new ArrayList<>(tables.getTables());
+        commonTableExpressions = new ArrayList<>();
+        if (Randomly.getNotCachedInteger(0, 4) == 0) {
+            int nr = Randomly.getBoolean() ? 1 : 2;
+            for (int i = 0; i < nr; i++) {
+                DamengCommonTableExpression cte = generateCommonTableExpression(i);
+                commonTableExpressions.add(cte);
+                this.tables.add(cte.getTable());
+                this.columns.addAll(cte.getTable().getColumns());
+            }
+        }
         return this;
+    }
+
+    public List<DamengColumn> getColumns() {
+        return columns;
+    }
+
+    // --- common table expressions and window functions ---
+
+    /**
+     * Q{index} AS (SELECT ... FROM some tables and views [WHERE ...]): its columns are columns of those tables,
+     * expressions over them, and window functions. A common table expression is a view for the workarounds that apply
+     * to views.
+     *
+     * @param index
+     *            the number in its name
+     *
+     * @return the common table expression
+     */
+    private DamengCommonTableExpression generateCommonTableExpression(int index) {
+        // one table or view, now and then two: the query that uses it joins it with other tables, and the result of a
+        // cross join of many tables does not fit in memory
+        List<DamengTable> from = new ArrayList<>(
+                List.of(Randomly.fromList(globalState.getSchema().getDatabaseTables())));
+        if (Randomly.getBooleanWithRatherLowProbability()) {
+            DamengTable second = Randomly.fromList(globalState.getSchema().getDatabaseTables());
+            if (!from.contains(second)) {
+                from.add(second);
+            }
+        }
+        List<DamengColumn> fromColumns = from.stream().flatMap(t -> t.getColumns().stream())
+                .collect(Collectors.toList());
+        DamengExpressionGenerator body = new DamengExpressionGenerator(globalState).setColumns(fromColumns);
+        List<DamengColumn> cteColumns = new ArrayList<>();
+        List<DamengExpression> fetch = new ArrayList<>();
+        int nrColumns = Randomly.smallNumber() + 1;
+        for (int i = 0; i < nrColumns; i++) {
+            DamengExpression expr;
+            DamengCompositeDataType type;
+            switch (Randomly.fromOptions(0, 1, 2)) {
+            case 0:
+                DamengColumn c = Randomly.fromList(fromColumns);
+                expr = new DamengColumnReference(c);
+                type = c.getType();
+                break;
+            case 1:
+                DamengWindowFunction w = body.generateWindowFunction();
+                expr = w;
+                type = w.getType();
+                break;
+            default:
+                type = DamengCompositeDataType.getRandomStorable();
+                expr = body.generateExpression(type);
+                // robotslacker/sqlancer#6: a column-free NULL column compares wrongly with itself
+                for (int j = 0; DamengBugs.bug6 && j < 10 && !referencesColumn(expr); j++) {
+                    expr = body.generateExpression(type);
+                }
+                break;
+            }
+            fetch.add(new DamengKeyword(DamengToStringVisitor.asString(expr) + " AS C" + i));
+            cteColumns.add(new DamengColumn("C" + i, null, type));
+        }
+        // the table keeps an unmodifiable copy of the columns
+        DamengTable table = new DamengTable("Q" + index, cteColumns, new ArrayList<>(), true);
+        for (DamengColumn c : cteColumns) {
+            c.setTable(table);
+        }
+        DamengSelect select = new DamengSelect();
+        select.setFetchColumns(fetch);
+        select.setFromList(from.stream().map(DamengTableReference::new).collect(Collectors.toList()));
+        if (Randomly.getBoolean()) {
+            select.setWhereClause(body.generatePredicate());
+        }
+        return new DamengCommonTableExpression(table, select);
+    }
+
+    private enum WindowFunction {
+        COUNT_STAR, COUNT, SUM, AVG, MIN, MAX, RANK, DENSE_RANK, CUME_DIST, PERCENT_RANK
+    }
+
+    /**
+     * A window function over the columns (see setColumns) whose results do not depend on the order in which DM reads
+     * the rows, so that the TLP and NoREC oracles can compare queries over it: aggregates over the whole partition or
+     * over a RANGE frame, which takes in all the peers of a row, and the ranking functions that give peers the same
+     * value (RANK, DENSE_RANK, CUME_DIST, PERCENT_RANK). There is no ROW_NUMBER, LAG, LEAD, FIRST_VALUE or NTILE, and
+     * no ROWS frame ending at the current row; SUM and AVG are over integers only (a DOUBLE sum depends on the order of
+     * the additions), MIN and MAX not over strings ('a' and 'a ' are equal, but print differently).
+     *
+     * @return the window function, with the type of its result
+     */
+    public DamengWindowFunction generateWindowFunction() {
+        DamengExpressionGenerator argGen = new DamengExpressionGenerator(globalState).setColumns(columns);
+        argGen.subqueryDepth = MAX_SUBQUERY_DEPTH;
+        int argDepth = globalState.getOptions().getMaxExpressionDepth() - 1;
+        WindowFunction f = Randomly.fromOptions(WindowFunction.values());
+        // null stands for the * of COUNT(*)
+        List<DamengExpression> args = f == WindowFunction.COUNT_STAR ? null : List.of();
+        DamengCompositeDataType type;
+        switch (f) {
+        case COUNT_STAR:
+        case RANK:
+        case DENSE_RANK:
+            type = type(DamengDataType.INT);
+            break;
+        case COUNT:
+            args = List.of(argGen.generateExpression(getRandomType(), argDepth));
+            type = type(DamengDataType.INT);
+            break;
+        case SUM:
+            args = List.of(argGen.generateExpression(type(DamengDataType.INT), argDepth));
+            type = type(DamengDataType.INT);
+            break;
+        case AVG:
+            args = List.of(argGen.generateExpression(type(DamengDataType.INT), argDepth));
+            type = type(DamengDataType.DECIMAL);
+            break;
+        case MIN:
+        case MAX:
+            DamengDataType argType = Randomly.fromOptions(DamengDataType.INT, DamengDataType.DECIMAL,
+                    DamengDataType.DOUBLE, DamengDataType.BOOLEAN, DamengDataType.DATE, DamengDataType.TIME,
+                    DamengDataType.TIMESTAMP);
+            args = List.of(argGen.generateExpression(type(argType), argDepth));
+            type = type(argType);
+            break;
+        case CUME_DIST:
+        case PERCENT_RANK:
+            type = type(DamengDataType.DOUBLE);
+            break;
+        default:
+            throw new AssertionError(f);
+        }
+        boolean ranking = f == WindowFunction.RANK || f == WindowFunction.DENSE_RANK || f == WindowFunction.CUME_DIST
+                || f == WindowFunction.PERCENT_RANK;
+        List<DamengExpression> partitionBy = new ArrayList<>();
+        int nrPartitionBy = Randomly.smallNumber();
+        for (int i = 0; i < nrPartitionBy; i++) {
+            partitionBy.add(new DamengColumnReference(Randomly.fromList(columns)));
+        }
+        List<DamengExpression> orderBy = new ArrayList<>();
+        String frame = null;
+        if (ranking || Randomly.getBoolean()) {
+            int nrOrderBy = Randomly.smallNumber() + 1;
+            for (int i = 0; i < nrOrderBy; i++) {
+                String item = DamengToStringVisitor.asString(new DamengColumnReference(Randomly.fromList(columns)));
+                item += Randomly.fromOptions("", " ASC", " DESC");
+                item += Randomly.fromOptions("", " NULLS FIRST", " NULLS LAST");
+                orderBy.add(new DamengKeyword(item));
+            }
+            if (!ranking && Randomly.getBoolean()) {
+                frame = Randomly.fromOptions("RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW",
+                        "RANGE BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING",
+                        "RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING",
+                        "ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING");
+                // an explicit RANGE frame over ORDER BY keys of different types fails with "[-2004] Unsupported SQL
+                // type"
+                if (frame.startsWith("RANGE")) {
+                    orderBy = new ArrayList<>(orderBy.subList(0, 1));
+                }
+            }
+        }
+        String name = f == WindowFunction.COUNT_STAR ? "COUNT" : f.name();
+        return new DamengWindowFunction(name, args, partitionBy, orderBy, frame, type);
     }
 
     @Override
@@ -653,7 +832,9 @@ public final class DamengExpressionGenerator
 
     @Override
     public DamengSelect generateSelect() {
-        return new DamengSelect();
+        DamengSelect select = new DamengSelect();
+        select.setWithClause(commonTableExpressions);
+        return select;
     }
 
     @Override
