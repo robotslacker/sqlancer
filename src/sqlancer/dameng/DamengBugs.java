@@ -5,7 +5,8 @@ package sqlancer.dameng;
  * named after its issue in https://github.com/robotslacker/sqlancer/issues; set it to false once the bug is fixed.
  *
  * <p>
- * Open bugs without a workaround (rare enough not to need one): #1 (year 0 from date arithmetic).
+ * Open bugs without a workaround (rare enough not to need one): #1 (year 0 from date arithmetic), #17 (an error in
+ * UNION ALL branches is swallowed and the outer SUM is NULL).
  */
 public final class DamengBugs {
 
