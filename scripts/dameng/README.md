@@ -20,8 +20,9 @@ python3 report.py "$LOCAL_REPORT_DIR"   # 生成 REPORT.md
 ./watch.sh 15                     # 常驻：每 15 分钟 fetch + report；网络断了下次再试，不退出
 ./stop.sh "$RUN"
 ssh root@HOST /opt/sqlancer-dm/bin/triage.sh "$RUN" 2   # 在远端按 DM 报错信息分组统计，每组给 2 个例子（输出很小）
-ssh root@HOST /opt/sqlancer-dm/bin/repro.sh "$RUN" database0   # 在 disql 里重放一个 bug 日志（模式 REPRO_DATABASE0），
-                                                                # 把比较的各条查询改成 COUNT(*) 执行，便于手工化简
+ssh root@HOST /opt/sqlancer-dm/bin/replay.sh "$RUN" database0  # 用 JDBC 重放一个 bug 日志（模式 REPLAY_DATABASE0），
+                                                                # 与 SQLancer 执行的完全一致；再执行各条比较查询，打印行数/单值
+ssh root@HOST /opt/sqlancer-dm/bin/repro.sh "$RUN" database0   # 同上，但用 disql（模式 REPRO_DATABASE0），便于之后手工化简
 echo 'SELECT * FROM V$VERSION;' | ./sql.sh            # 用 disql 以管理员身份执行 SQL（自动追加 EXIT，有超时）
 ```
 
@@ -36,7 +37,7 @@ build/                            同步过来的源码和远端编译产物（b
 app/sqlancer-<sha256前12位>.jar   按内容命名，正在跑的任务不受新部署影响
 app/current.jar -> 最新部署的 jar
 app/driver/*.jar                  DM JDBC 驱动
-bin/launch.sh summary.sh stop.sh triage.sh repro.sh
+bin/launch.sh summary.sh stop.sh triage.sh repro.sh replay.sh Replay.java
 conf/dm.env                       连接配置（600 权限）
 runs/<run id>/                    cmd.txt jar.txt pid started_at finished_at exit_code stdout.log stdout.tail logs/dameng/...
 ```
@@ -55,4 +56,5 @@ runs/<run id>/                    cmd.txt jar.txt pid started_at finished_at exi
 
 - DM 密码会写进远端 `conf/dm.env` 和每个 run 的 `run-inner.sh`（都是仅属主可读），并且会出现在远端的进程命令行里（SQLancer 只接受 `--password` 参数）。请使用测试专用账号。
 - 本机是 macOS 自带的 openrsync，远端需安装 rsync。
-- `repro.sh` 用 disql 执行，查询里的字符串含转义的控制字符（如 `\r`）时 disql 可能无法解析，这时需要手工处理。
+- `repro.sh` 用 disql 执行：disql 会改写含 `\` 和多字节字符的字符串常量，这类数据上的问题可能无法复现，请用 `replay.sh`（JDBC，单文件 Java 程序，无需编译）。
+- `triage.sh` 也会列出运行期间 DM 服务器的崩溃（`$DM_HOME/log/dmhalt_*.dump`）及导致崩溃的 SQL。服务器崩溃后需要手动 `systemctl start DmServiceDAMENG`，运行中的 SQLancer 线程会全部因连接失败而退出。

@@ -9,6 +9,7 @@ import sqlancer.IgnoreMeException;
 import sqlancer.Randomly;
 import sqlancer.common.query.SQLQueryAdapter;
 import sqlancer.common.query.SQLancerResultSet;
+import sqlancer.dameng.DamengBugs;
 import sqlancer.dameng.DamengProvider.DamengGlobalState;
 import sqlancer.dameng.DamengSchema.DamengCompositeDataType;
 import sqlancer.dameng.DamengSchema.DamengDataType;
@@ -40,7 +41,8 @@ public class DamengTLPAggregateOracle extends DamengTLPBase {
     @Override
     public void check() throws SQLException {
         super.check();
-        Aggregate aggregate = Randomly.fromOptions(Aggregate.values());
+        Aggregate aggregate = DamengBugs.bug9 ? Randomly.fromOptions(Aggregate.SUM, Aggregate.COUNT)
+                : Randomly.fromOptions(Aggregate.values());
         DamengDataType type;
         if (aggregate == Aggregate.SUM) {
             type = Randomly.fromOptions(DamengDataType.INT, DamengDataType.DECIMAL, DamengDataType.DOUBLE);

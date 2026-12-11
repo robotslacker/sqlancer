@@ -25,7 +25,7 @@ fi
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/app/driver" "$STAGE/bin" "$STAGE/conf" "$STAGE/runs"
-cp "$HERE"/remote/*.sh "$STAGE/bin/"
+cp "$HERE"/remote/*.sh "$HERE"/remote/*.java "$STAGE/bin/"
 [ -n "${REMOTE_DM_JDBC_JAR:-}" ] || cp "$DM_JDBC_JAR" "$STAGE/app/driver/"
 umask 077
 {

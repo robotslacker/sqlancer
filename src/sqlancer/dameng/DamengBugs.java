@@ -29,6 +29,10 @@ public final class DamengBugs {
     // without DISTINCT, and scalar subqueries aggregate their own columns only
     public static boolean bug8 = true;
 
+    // https://github.com/robotslacker/sqlancer/issues/9: MIN/MAX read from an index under a filter like
+    // "c <> x OR c IS NULL" return NULL; TLP_AGGREGATE checks SUM and COUNT only
+    public static boolean bug9 = true;
+
     private DamengBugs() {
     }
 
