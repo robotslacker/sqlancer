@@ -3,6 +3,11 @@ package sqlancer.dameng;
 /**
  * Known DM bugs that the generators avoid while they are open, so that a run does not keep finding them. Each flag is
  * named after its issue in https://github.com/robotslacker/sqlancer/issues; set it to false once the bug is fixed.
+ *
+ * <p>
+ * Open bugs without a workaround (rare enough not to need one): #1 (year 0 from date arithmetic), #6 (NOT NOT on a
+ * constant CASE that is NULL, in a multi-table query), #10 (CASE ... LIKE on all-blank CHAR values depends on the row
+ * order), #13 ([-2612] Internal error for HAVING ('a' || MAX('b')) IS NOT NULL on a grouped view).
  */
 public final class DamengBugs {
 
@@ -32,6 +37,12 @@ public final class DamengBugs {
     // https://github.com/robotslacker/sqlancer/issues/9: MIN/MAX read from an index under a filter like
     // "c <> x OR c IS NULL" return NULL; TLP_AGGREGATE checks SUM and COUNT only
     public static boolean bug9 = true;
+
+    // https://github.com/robotslacker/sqlancer/issues/11 and https://github.com/robotslacker/sqlancer/issues/12:
+    // subqueries
+    // over the NULLs an outer join pads in give wrong results (NOT ((x > ANY (empty)) AND TRUE), (SELECT COUNT(*) ...
+    // WHERE c = x) IS NOT NULL); queries with an outer join get no subqueries
+    public static boolean bug11 = true;
 
     private DamengBugs() {
     }

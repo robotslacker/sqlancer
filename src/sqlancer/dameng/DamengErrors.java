@@ -19,6 +19,8 @@ public final class DamengErrors {
         List<String> errors = new ArrayList<>();
         errors.add("Divide zero"); // [-6103]
         errors.add("Data overflow"); // [-6102]
+        // [-6034], instead of "Data overflow", for an overflowing SUM in ADD_DAYS(MIN(<NULL>), SUM(...))
+        errors.add("Invalid description item of extent");
         // datetime arithmetic out of range: DATE '9999-12-31' + 1, ADD_MONTHS(DATE '9999-12-01', 1)
         errors.add("Datetime overflow"); // [-6112]
         errors.add("year must be between"); // [-6132] year must be between -4713 and +9999, and not be 0

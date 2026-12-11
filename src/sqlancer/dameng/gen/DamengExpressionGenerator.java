@@ -65,6 +65,8 @@ public final class DamengExpressionGenerator
     // in aggregate mode (a HAVING clause, or the select list of a grouped query), columns are the grouping columns,
     // and these are the columns that aggregates may range over
     private List<DamengColumn> aggregateColumns;
+    // set by getRandomJoinClauses when the query has an outer join and robotslacker/sqlancer#11 / #12 are open
+    private boolean noSubqueriesForOuterJoin;
 
     private enum PredicateExpression {
         LOGICAL, NOT, COMPARISON, IS_NULL, BETWEEN, IN, LIKE, BOOLEAN_VALUE
@@ -129,7 +131,7 @@ public final class DamengExpressionGenerator
     // --- subqueries ---
 
     private boolean canUseSubquery() {
-        return aggregateColumns == null && subqueryDepth < MAX_SUBQUERY_DEPTH
+        return aggregateColumns == null && !noSubqueriesForOuterJoin && subqueryDepth < MAX_SUBQUERY_DEPTH
                 && !globalState.getSchema().getDatabaseTables().isEmpty();
     }
 
@@ -604,6 +606,7 @@ public final class DamengExpressionGenerator
     @Override
     public List<DamengJoin> getRandomJoinClauses() {
         List<DamengJoin> joins = new ArrayList<>();
+        noSubqueriesForOuterJoin = false;
         while (tables.size() >= 2 && Randomly.getBooleanWithRatherLowProbability()) {
             DamengTable left = tables.remove(0);
             DamengTable right = tables.remove(0);
@@ -616,6 +619,9 @@ public final class DamengExpressionGenerator
             DamengJoin.JoinType joinType = DamengJoin.JoinType.getRandom();
             if (DamengBugs.bug2 && joinType == DamengJoin.JoinType.FULL) {
                 joinType = Randomly.fromOptions(DamengJoin.JoinType.LEFT, DamengJoin.JoinType.RIGHT);
+            }
+            if (DamengBugs.bug11 && joinType != DamengJoin.JoinType.CROSS && joinType != DamengJoin.JoinType.INNER) {
+                noSubqueriesForOuterJoin = true;
             }
             DamengExpression on = joinType == DamengJoin.JoinType.CROSS ? null : joinGen.generatePredicate();
             joins.add(new DamengJoin(new DamengTableReference(left), new DamengTableReference(right), joinType, on));

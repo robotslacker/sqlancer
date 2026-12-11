@@ -79,7 +79,8 @@ public class DamengTLPAggregateOracle extends DamengTLPBase {
         if (a == null || b == null) {
             return a == null && b == null;
         }
-        if (a.equals(b)) {
+        // DM compares strings ignoring trailing spaces ('' = ' '), so MIN/MAX may return either of two such values
+        if (a.equals(b) || a.replaceAll(" +$", "").equals(b.replaceAll(" +$", ""))) {
             return true;
         }
         try {
