@@ -44,7 +44,7 @@ public final class DamengViewGenerator {
         if (Randomly.getBoolean()) {
             distinct = !DamengBugs.bug8 && Randomly.getBooleanWithRatherLowProbability();
             for (int i = 0; i < nrColumns; i++) {
-                fetch.add(plain.generateExpression(DamengCompositeDataType.getRandomStorable()));
+                fetch.add(viewColumn(plain));
             }
         } else {
             List<DamengColumn> groupColumns = Randomly.getBooleanWithRatherLowProbability() ? List.of()
@@ -54,7 +54,7 @@ public final class DamengViewGenerator {
             aggregate.setAggregateColumns(columns);
             fetch.addAll(groupBy);
             for (int i = 0; i < nrColumns; i++) {
-                fetch.add(aggregate.generateExpression(DamengCompositeDataType.getRandomStorable()));
+                fetch.add(viewColumn(aggregate));
             }
             if (Randomly.getBooleanWithRatherLowProbability()) {
                 having = aggregate.generateExpression(DamengCompositeDataType.fromType(DamengDataType.PREDICATE));
@@ -62,6 +62,10 @@ public final class DamengViewGenerator {
         }
         if (Randomly.getBoolean()) {
             where = plain.generatePredicate();
+            // robotslacker/sqlancer#14: a constant WHERE (that may be false) in an aggregate view
+            for (int i = 0; DamengBugs.bug14 && i < 10 && !DamengExpressionGenerator.referencesColumn(where); i++) {
+                where = plain.generatePredicate();
+            }
         }
 
         StringBuilder sb = new StringBuilder("CREATE VIEW ");
@@ -107,6 +111,15 @@ public final class DamengViewGenerator {
                 return name;
             }
         }
+    }
+
+    // robotslacker/sqlancer#6: a column-free view column that is NULL compares wrongly with itself (V0.C0 = V0.C0)
+    private static DamengExpression viewColumn(DamengExpressionGenerator gen) {
+        DamengExpression column = gen.generateExpression(DamengCompositeDataType.getRandomStorable());
+        for (int i = 0; DamengBugs.bug6 && i < 10 && !DamengExpressionGenerator.referencesColumn(column); i++) {
+            column = gen.generateExpression(DamengCompositeDataType.getRandomStorable());
+        }
+        return column;
     }
 
 }

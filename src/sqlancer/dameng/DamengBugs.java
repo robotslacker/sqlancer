@@ -5,9 +5,7 @@ package sqlancer.dameng;
  * named after its issue in https://github.com/robotslacker/sqlancer/issues; set it to false once the bug is fixed.
  *
  * <p>
- * Open bugs without a workaround (rare enough not to need one): #1 (year 0 from date arithmetic), #6 (NOT NOT on a
- * constant CASE that is NULL, in a multi-table query), #10 (CASE ... LIKE on all-blank CHAR values depends on the row
- * order), #13 ([-2612] Internal error for HAVING ('a' || MAX('b')) IS NOT NULL on a grouped view).
+ * Open bugs without a workaround (rare enough not to need one): #1 (year 0 from date arithmetic).
  */
 public final class DamengBugs {
 
@@ -24,6 +22,11 @@ public final class DamengBugs {
     // the subquery selects a column that an outer join of the enclosing query padded with NULL
     public static boolean bug5 = true;
 
+    // https://github.com/robotslacker/sqlancer/issues/6: in a multi-table query, NOT (x != x) is true for a column-free
+    // x
+    // that is NULL; comparisons get an operand that refers to a column, and so do view columns
+    public static boolean bug6 = true;
+
     // https://github.com/robotslacker/sqlancer/issues/7: with an index on a VARCHAR column, GROUP BY and UNION split
     // equal strings into several groups when they alternate with strings that compare equal to them but for trailing
     // spaces ('' and ' '); string constants get no trailing spaces, so that such pairs are rare
@@ -38,11 +41,23 @@ public final class DamengBugs {
     // "c <> x OR c IS NULL" return NULL; TLP_AGGREGATE checks SUM and COUNT only
     public static boolean bug9 = true;
 
+    // https://github.com/robotslacker/sqlancer/issues/10: CASE ... LIKE on all-blank CHAR values depends on the row
+    // order; string constants are never empty (inserted into a CHAR column, '' becomes all blanks)
+    public static boolean bug10 = true;
+
     // https://github.com/robotslacker/sqlancer/issues/11 and https://github.com/robotslacker/sqlancer/issues/12:
     // subqueries
     // over the NULLs an outer join pads in give wrong results (NOT ((x > ANY (empty)) AND TRUE), (SELECT COUNT(*) ...
     // WHERE c = x) IS NOT NULL); queries with an outer join get no subqueries
     public static boolean bug11 = true;
+
+    // https://github.com/robotslacker/sqlancer/issues/13: HAVING ('a' || MAX('b')) IS NOT NULL on a grouped view fails
+    // with [-2612] Internal error; aggregate arguments refer to a column where possible
+    public static boolean bug13 = true;
+
+    // https://github.com/robotslacker/sqlancer/issues/14: on an aggregate view whose WHERE is constant false, an outer
+    // constant-false WHERE is ignored (COUNT(*) is 1); view WHERE clauses refer to a column
+    public static boolean bug14 = true;
 
     private DamengBugs() {
     }

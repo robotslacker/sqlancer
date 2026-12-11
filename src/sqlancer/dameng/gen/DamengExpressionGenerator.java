@@ -6,6 +6,7 @@ import java.time.LocalTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import sqlancer.Randomly;
@@ -57,6 +58,8 @@ public final class DamengExpressionGenerator
 
     // subqueries nest at most this deep (a subquery's own WHERE can hold one more level)
     private static final int MAX_SUBQUERY_DEPTH = 2;
+    private static final Pattern COLUMN_REFERENCE = Pattern.compile("\\b[A-Z]+[0-9]+\\.C[0-9]+\\b");
+    private static final int COLUMN_FREE_RETRIES = 5;
 
     private final DamengGlobalState globalState;
     private List<DamengTable> tables;
@@ -271,13 +274,23 @@ public final class DamengExpressionGenerator
             if (Randomly.getBoolean()) {
                 return new DamengKeyword("COUNT(*)");
             }
-            return function("COUNT", argGen.generateExpression(getRandomType(), argDepth));
+            return function("COUNT", aggregateArgument(argGen, getRandomType(), argDepth));
         }
         List<String> names = new ArrayList<>(List.of("MAX", "MIN"));
         if (allowSum && type.getType().isNumeric()) {
             names.add("SUM");
         }
-        return function(Randomly.fromList(names), argGen.generateExpression(type, argDepth));
+        return function(Randomly.fromList(names), aggregateArgument(argGen, type, argDepth));
+    }
+
+    // robotslacker/sqlancer#13: aggregates of constants in HAVING over a grouped view can fail with an internal error
+    private static DamengExpression aggregateArgument(DamengExpressionGenerator argGen, DamengCompositeDataType type,
+            int depth) {
+        DamengExpression argument = argGen.generateExpression(type, depth);
+        for (int i = 0; DamengBugs.bug13 && i < COLUMN_FREE_RETRIES && !referencesColumn(argument); i++) {
+            argument = argGen.generateExpression(type, depth);
+        }
+        return argument;
     }
 
     private DamengExpression generatePredicate(int depth) {
@@ -291,8 +304,9 @@ public final class DamengExpressionGenerator
             return new DamengUnaryPrefixOperation(generateExpression(predicate, depth + 1),
                     DamengUnaryPrefixOperator.NOT);
         case COMPARISON:
-            return new DamengBinaryOperation(generateExpression(operandType, depth + 1),
-                    generateExpression(operandType, depth + 1), DamengBinaryComparisonOperator.getRandom());
+            DamengExpression right = generateExpression(operandType, depth + 1);
+            return new DamengBinaryOperation(generateComparand(operandType, depth + 1, right), right,
+                    DamengBinaryComparisonOperator.getRandom());
         case IS_NULL:
             return new DamengUnaryPostfixOperation(generateExpression(operandType, depth + 1),
                     DamengUnaryPostfixOperator.getRandom());
@@ -301,8 +315,9 @@ public final class DamengExpressionGenerator
                     generateExpression(operandType, depth + 1), generateExpression(operandType, depth + 1),
                     Randomly.getBoolean());
         case IN:
-            return new DamengInOperation(generateExpression(operandType, depth + 1),
-                    generateExpressions(operandType, Randomly.smallNumber() + 1, depth + 1), Randomly.getBoolean());
+            List<DamengExpression> list = generateExpressions(operandType, Randomly.smallNumber() + 1, depth + 1);
+            return new DamengInOperation(generateComparand(operandType, depth + 1, list.get(0)), list,
+                    Randomly.getBoolean());
         case LIKE:
             return new DamengBinaryOperation(generateExpression(type(DamengDataType.VARCHAR), depth + 1),
                     generateExpression(type(DamengDataType.VARCHAR), depth + 1), DamengLikeOperator.getRandom());
@@ -311,6 +326,29 @@ public final class DamengExpressionGenerator
         default:
             throw new AssertionError();
         }
+    }
+
+    // robotslacker/sqlancer#6: two column-free operands (that may be NULL) are not compared in a multi-table query
+    private DamengExpression generateComparand(DamengCompositeDataType type, int depth, DamengExpression other) {
+        DamengExpression left = generateExpression(type, depth);
+        if (DamengBugs.bug6 && !referencesColumn(other)) {
+            for (int i = 0; i < COLUMN_FREE_RETRIES && !referencesColumn(left); i++) {
+                left = generateExpression(type, depth);
+            }
+        }
+        return left;
+    }
+
+    /**
+     * Whether an expression refers to a column (T0.C1, V0.C0, S1.C2, ...).
+     *
+     * @param expression
+     *            the expression
+     *
+     * @return true if it refers to a column
+     */
+    public static boolean referencesColumn(DamengExpression expression) {
+        return COLUMN_REFERENCE.matcher(DamengToStringVisitor.asString(expression)).find();
     }
 
     // a bare NULL is rejected as a condition ("WHERE NULL": [-4104] Expression used as query condition)
@@ -491,6 +529,9 @@ public final class DamengExpressionGenerator
             String str = r.getString();
             if (DamengBugs.bug7) {
                 str = str.replaceAll(" +$", "");
+            }
+            if (DamengBugs.bug10 && str.isEmpty()) {
+                str = "a";
             }
             return DamengConstant.createString(str);
         case BOOLEAN:
