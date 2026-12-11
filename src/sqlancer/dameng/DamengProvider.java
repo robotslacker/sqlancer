@@ -23,6 +23,7 @@ import sqlancer.dameng.gen.DamengIndexGenerator;
 import sqlancer.dameng.gen.DamengInsertGenerator;
 import sqlancer.dameng.gen.DamengTableGenerator;
 import sqlancer.dameng.gen.DamengUpdateGenerator;
+import sqlancer.dameng.gen.DamengViewGenerator;
 
 /**
  * Provider for DM (Dameng, 达梦) Database. Each SQLancer database is mapped to a DM schema of the same name, which is
@@ -44,6 +45,7 @@ public class DamengProvider extends SQLProviderAdapter<DamengProvider.DamengGlob
         UPDATE(DamengUpdateGenerator::getQuery), //
         DELETE(DamengDeleteGenerator::getQuery), //
         CREATE_INDEX(DamengIndexGenerator::getQuery), //
+        CREATE_VIEW(DamengViewGenerator::getQuery), //
         COMMIT((g) -> new SQLQueryAdapter("COMMIT"));
 
         private final SQLQueryProvider<DamengGlobalState> sqlQueryProvider;
@@ -68,6 +70,8 @@ public class DamengProvider extends SQLProviderAdapter<DamengProvider.DamengGlob
             return r.getInteger(0, 5);
         case CREATE_INDEX:
             return r.getInteger(0, 3);
+        case CREATE_VIEW:
+            return r.getInteger(0, 2);
         case COMMIT:
             return r.getInteger(0, 2);
         default:

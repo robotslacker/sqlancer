@@ -161,7 +161,9 @@ public class SQLQueryAdapter extends Query<SQLConnection> implements Serializabl
         Throwable ex = e;
 
         while (ex != null) {
-            if (expectedErrors.errorIsExpected(ex.getMessage())) {
+            // an exception without a message (some JDBC drivers throw them) cannot be an expected error; asking
+            // errorIsExpected would throw an IllegalArgumentException that hides the exception itself
+            if (ex.getMessage() != null && expectedErrors.errorIsExpected(ex.getMessage())) {
                 return;
             } else {
                 ex = ex.getCause();

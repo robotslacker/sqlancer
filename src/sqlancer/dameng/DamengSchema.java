@@ -152,8 +152,20 @@ public class DamengSchema extends AbstractSchema<DamengGlobalState, DamengSchema
 
     public static class DamengTable extends AbstractRelationalTable<DamengColumn, TableIndex, DamengGlobalState> {
 
+        // how the table is named in a FROM clause: its name, or "name alias" for an aliased copy (see
+        // DamengExpressionGenerator)
+        private String fromItem;
+
         public DamengTable(String tableName, List<DamengColumn> columns, List<TableIndex> indexes, boolean isView) {
             super(tableName, columns, indexes, isView);
+        }
+
+        public String getFromItem() {
+            return fromItem == null ? getName() : fromItem;
+        }
+
+        public void setFromItem(String fromItem) {
+            this.fromItem = fromItem;
         }
 
     }
@@ -195,6 +207,10 @@ public class DamengSchema extends AbstractSchema<DamengGlobalState, DamengSchema
                     String tableName = rs.getString(1);
                     String columnName = rs.getString(2);
                     DamengCompositeDataType type = toType(rs.getString(3), rs.getInt(4), rs.getInt(5), rs.getInt(6));
+                    if (type == null) {
+                        // a view column of a type the generator does not know (e.g. CLOB); it is left out
+                        continue;
+                    }
                     columnsByTable.computeIfAbsent(tableName, k -> new ArrayList<>())
                             .add(new DamengColumn(columnName, null, type));
                 }
@@ -268,7 +284,7 @@ public class DamengSchema extends AbstractSchema<DamengGlobalState, DamengSchema
         case "DATETIME":
             return new DamengCompositeDataType(DamengDataType.TIMESTAMP, t, scale, 0);
         default:
-            throw new AssertionError("unsupported DM type " + dataType);
+            return null;
         }
     }
 

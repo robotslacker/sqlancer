@@ -37,6 +37,7 @@ import sqlancer.dameng.ast.DamengInOperation;
 import sqlancer.dameng.ast.DamengJoin;
 import sqlancer.dameng.ast.DamengKeyword;
 import sqlancer.dameng.ast.DamengSelect;
+import sqlancer.dameng.ast.DamengSubquery;
 import sqlancer.dameng.ast.DamengTableReference;
 import sqlancer.dameng.ast.DamengUnaryPostfixOperation;
 import sqlancer.dameng.ast.DamengUnaryPostfixOperation.DamengUnaryPostfixOperator;
@@ -54,8 +55,16 @@ public final class DamengExpressionGenerator
         implements NoRECGenerator<DamengSelect, DamengJoin, DamengExpression, DamengTable, DamengColumn>,
         TLPWhereGenerator<DamengSelect, DamengJoin, DamengExpression, DamengTable, DamengColumn> {
 
+    // subqueries nest at most this deep (a subquery's own WHERE can hold one more level)
+    private static final int MAX_SUBQUERY_DEPTH = 2;
+
     private final DamengGlobalState globalState;
     private List<DamengTable> tables;
+    // 0 at the top level, n inside n subqueries; also names the alias of a subquery's table (S1, S2, ...)
+    private int subqueryDepth;
+    // in aggregate mode (a HAVING clause, or the select list of a grouped query), columns are the grouping columns,
+    // and these are the columns that aggregates may range over
+    private List<DamengColumn> aggregateColumns;
 
     private enum PredicateExpression {
         LOGICAL, NOT, COMPARISON, IS_NULL, BETWEEN, IN, LIKE, BOOLEAN_VALUE
@@ -86,6 +95,14 @@ public final class DamengExpressionGenerator
         if (depth >= globalState.getOptions().getMaxExpressionDepth() || Randomly.getBooleanWithSmallProbability()) {
             return generateLeafNode(type);
         }
+        if (type.getType() == DamengDataType.PREDICATE) {
+            if (canUseSubquery() && Randomly.getBooleanWithRatherLowProbability() && Randomly.getBoolean()) {
+                return generateSubqueryPredicate(depth);
+            }
+        } else if (canUseSubquery() && Randomly.getBooleanWithRatherLowProbability()
+                && Randomly.getBooleanWithRatherLowProbability()) {
+            return generateScalarSubquery(type, depth);
+        }
         switch (type.getType()) {
         case PREDICATE:
             return generatePredicate(depth);
@@ -107,6 +124,155 @@ public final class DamengExpressionGenerator
         default:
             throw new AssertionError(type.getType());
         }
+    }
+
+    // --- subqueries ---
+
+    private boolean canUseSubquery() {
+        return aggregateColumns == null && subqueryDepth < MAX_SUBQUERY_DEPTH
+                && !globalState.getSchema().getDatabaseTables().isEmpty();
+    }
+
+    /**
+     * A generator for the inside of a subquery over a random table or view, which gets the alias S1, S2, ... (one per
+     * nesting level), so that it never clashes with a table of the enclosing query. A correlated subquery can also
+     * refer to the columns of the enclosing query.
+     *
+     * @param aliased
+     *            the subquery's table, under its alias
+     * @param correlated
+     *            whether the subquery may also refer to the columns of the enclosing query
+     *
+     * @return the generator
+     */
+    private DamengExpressionGenerator subqueryGenerator(DamengTable aliased, boolean correlated) {
+        DamengExpressionGenerator inner = new DamengExpressionGenerator(globalState);
+        inner.subqueryDepth = subqueryDepth + 1;
+        List<DamengColumn> innerColumns = new ArrayList<>(aliased.getColumns());
+        if (correlated) {
+            innerColumns.addAll(columns);
+        }
+        inner.setColumns(innerColumns);
+        return inner;
+    }
+
+    private DamengTable randomAliasedTable() {
+        DamengTable source = Randomly.fromList(globalState.getSchema().getDatabaseTables());
+        String alias = "S" + (subqueryDepth + 1);
+        List<DamengColumn> aliasedColumns = source.getColumns().stream()
+                .map(c -> new DamengColumn(c.getName(), null, c.getType())).collect(Collectors.toList());
+        DamengTable aliased = new DamengTable(alias, aliasedColumns, new ArrayList<>(), source.isView());
+        for (DamengColumn c : aliasedColumns) {
+            c.setTable(aliased);
+        }
+        // the FROM item "T0 S1"
+        aliased.setFromItem(source.getName() + " " + alias);
+        return aliased;
+    }
+
+    private DamengSelect subquerySelect(DamengTable aliased, DamengExpressionGenerator inner, DamengExpression fetch,
+            int depth) {
+        DamengSelect select = new DamengSelect();
+        select.setFetchColumns(List.of(fetch));
+        select.setFromList(List.of(new DamengKeyword(aliased.getFromItem())));
+        if (Randomly.getBoolean()) {
+            select.setWhereClause(inner.generateExpression(type(DamengDataType.PREDICATE), depth + 1));
+        }
+        return select;
+    }
+
+    private enum SubqueryPredicate {
+        EXISTS, IN, QUANTIFIED
+    }
+
+    private DamengExpression generateSubqueryPredicate(int depth) {
+        DamengTable aliased = randomAliasedTable();
+        DamengExpressionGenerator inner = subqueryGenerator(aliased, Randomly.getBoolean());
+        // the selected value of an IN, ANY or ALL subquery refers to the enclosing query's columns only if that
+        // cannot meet robotslacker/sqlancer#5 (NOT IN and ALL, and so the negations of IN and ANY that TLP makes,
+        // go wrong when it is a NULL from an outer join)
+        DamengExpressionGenerator selected = DamengBugs.bug5 ? subqueryGenerator(aliased, false) : inner;
+        switch (Randomly.fromOptions(SubqueryPredicate.values())) {
+        case EXISTS:
+            return new DamengSubquery(Randomly.fromOptions(DamengSubquery.Kind.EXISTS, DamengSubquery.Kind.NOT_EXISTS),
+                    null, null, subquerySelect(aliased, inner, DamengConstant.createInt(1), depth));
+        case IN:
+            DamengCompositeDataType inType = getRandomType();
+            return new DamengSubquery(Randomly.fromOptions(DamengSubquery.Kind.IN, DamengSubquery.Kind.NOT_IN),
+                    generateExpression(inType, depth + 1), null,
+                    subquerySelect(aliased, inner, selected.generateExpression(inType, depth + 1), depth));
+        case QUANTIFIED:
+            DamengCompositeDataType qType = getRandomType();
+            String comparison = DamengBinaryComparisonOperator.getRandom().getTextRepresentation().trim();
+            return new DamengSubquery(Randomly.fromOptions(DamengSubquery.Kind.ANY, DamengSubquery.Kind.ALL),
+                    generateExpression(qType, depth + 1), comparison,
+                    subquerySelect(aliased, inner, selected.generateExpression(qType, depth + 1), depth));
+        default:
+            throw new AssertionError();
+        }
+    }
+
+    // a scalar subquery must return at most one row ("[-4097] The query that must return one row return too many
+    // rows"), so it always selects an aggregate
+    private DamengExpression generateScalarSubquery(DamengCompositeDataType type, int depth) {
+        DamengTable aliased = randomAliasedTable();
+        DamengExpressionGenerator inner = subqueryGenerator(aliased, Randomly.getBoolean());
+        DamengExpression fetch;
+        if (type.getType() == DamengDataType.INT && Randomly.getBoolean()) {
+            fetch = Randomly.getBoolean() ? new DamengKeyword("COUNT(*)")
+                    : function("COUNT", inner.generateExpression(getRandomType(), depth + 1));
+        } else {
+            List<String> names = new ArrayList<>(List.of("MAX", "MIN"));
+            if (type.getType().isNumeric()) {
+                names.add("SUM");
+            }
+            fetch = function(Randomly.fromList(names), inner.generateExpression(type, depth + 1));
+        }
+        return DamengSubquery.scalar(subquerySelect(aliased, inner, fetch, depth));
+    }
+
+    // --- aggregates ---
+
+    /**
+     * Switches to aggregate mode, for a HAVING clause or the select list of a grouped query: the columns set with
+     * setColumns are the grouping columns, which can be used as they are, and every other column is only used inside an
+     * aggregate. No subqueries are generated in this mode.
+     *
+     * @param aggregateColumns
+     *            the columns that aggregates may range over
+     *
+     * @return this generator
+     */
+    public DamengExpressionGenerator setAggregateColumns(List<DamengColumn> aggregateColumns) {
+        this.aggregateColumns = aggregateColumns;
+        return this;
+    }
+
+    /**
+     * An aggregate over the aggregate columns (see setAggregateColumns), or over constants, of the given type.
+     *
+     * @param type
+     *            the type of the aggregate's result
+     * @param allowSum
+     *            whether SUM may be used (its result over DOUBLE depends on the order in which rows are added)
+     *
+     * @return the aggregate
+     */
+    public DamengExpression generateAggregate(DamengCompositeDataType type, boolean allowSum) {
+        DamengExpressionGenerator argGen = new DamengExpressionGenerator(globalState).setColumns(aggregateColumns);
+        argGen.subqueryDepth = MAX_SUBQUERY_DEPTH;
+        int argDepth = globalState.getOptions().getMaxExpressionDepth() - 1;
+        if (type.getType() == DamengDataType.INT && Randomly.getBoolean()) {
+            if (Randomly.getBoolean()) {
+                return new DamengKeyword("COUNT(*)");
+            }
+            return function("COUNT", argGen.generateExpression(getRandomType(), argDepth));
+        }
+        List<String> names = new ArrayList<>(List.of("MAX", "MIN"));
+        if (allowSum && type.getType().isNumeric()) {
+            names.add("SUM");
+        }
+        return function(Randomly.fromList(names), argGen.generateExpression(type, argDepth));
     }
 
     private DamengExpression generatePredicate(int depth) {
@@ -297,6 +463,9 @@ public final class DamengExpressionGenerator
             case TIME:
             case TIMESTAMP:
                 return DamengConstant.createTypedNull(type.getType().name());
+            case VARCHAR:
+                // a bare NULL is a number in "MIN(NULL)", which cannot be compared with a string ("Invalid number")
+                return DamengConstant.createTypedNull("VARCHAR(10)");
             default:
                 return DamengConstant.createNull();
             }
@@ -368,6 +537,9 @@ public final class DamengExpressionGenerator
     protected DamengExpression generateColumn(DamengCompositeDataType type) {
         List<DamengColumn> matching = columns.stream().filter(c -> c.getType().getType() == type.getType())
                 .collect(Collectors.toList());
+        if (aggregateColumns != null && (matching.isEmpty() || Randomly.getBoolean())) {
+            return generateAggregate(type, true);
+        }
         return new DamengColumnReference(Randomly.fromList(matching));
     }
 
@@ -378,7 +550,9 @@ public final class DamengExpressionGenerator
 
     @Override
     protected boolean canGenerateColumnOfType(DamengCompositeDataType type) {
-        return columns.stream().anyMatch(c -> c.getType().getType() == type.getType());
+        // in aggregate mode an aggregate stands in for a column, and an aggregate of any type can be made (over a
+        // constant if need be)
+        return aggregateColumns != null || columns.stream().anyMatch(c -> c.getType().getType() == type.getType());
     }
 
     // --- TLP and NoREC ---
@@ -429,6 +603,9 @@ public final class DamengExpressionGenerator
             List<DamengColumn> joinColumns = new ArrayList<>(left.getColumns());
             joinColumns.addAll(right.getColumns());
             DamengExpressionGenerator joinGen = new DamengExpressionGenerator(globalState).setColumns(joinColumns);
+            if (DamengBugs.bug4) {
+                joinGen.subqueryDepth = MAX_SUBQUERY_DEPTH;
+            }
             DamengJoin.JoinType joinType = DamengJoin.JoinType.getRandom();
             if (DamengBugs.bug2 && joinType == DamengJoin.JoinType.FULL) {
                 joinType = Randomly.fromOptions(DamengJoin.JoinType.LEFT, DamengJoin.JoinType.RIGHT);

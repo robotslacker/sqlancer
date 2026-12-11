@@ -60,4 +60,11 @@ public final class DamengErrors {
         errors.add("already exists"); // Index [T0_I0] already exists
     }
 
+    public static void addViewErrors(ExpectedErrors errors) {
+        errors.add("already exists"); // a view of that name, made by an earlier statement that the schema missed
+    }
+
+    public static void addGroupByErrors(ExpectedErrors errors) {
+    }
+
 }

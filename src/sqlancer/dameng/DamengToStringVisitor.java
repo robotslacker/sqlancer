@@ -8,6 +8,7 @@ import sqlancer.dameng.ast.DamengExtract;
 import sqlancer.dameng.ast.DamengJoin;
 import sqlancer.dameng.ast.DamengKeyword;
 import sqlancer.dameng.ast.DamengSelect;
+import sqlancer.dameng.ast.DamengSubquery;
 
 public class DamengToStringVisitor extends NewToStringVisitor<DamengExpression> {
 
@@ -34,11 +35,48 @@ public class DamengToStringVisitor extends NewToStringVisitor<DamengExpression> 
             sb.append(" FROM ");
             visit(extract.getExpr());
             sb.append(")");
+        } else if (expr instanceof DamengSubquery) {
+            visit((DamengSubquery) expr);
         } else if (expr instanceof DamengKeyword) {
             sb.append(((DamengKeyword) expr).getKeyword());
         } else {
             throw new AssertionError(expr.getClass());
         }
+    }
+
+    private void visit(DamengSubquery q) {
+        switch (q.getKind()) {
+        case SCALAR:
+            break;
+        case EXISTS:
+        case NOT_EXISTS:
+            sb.append(q.getKind().getText());
+            sb.append(" ");
+            break;
+        case IN:
+        case NOT_IN:
+            sb.append("(");
+            visit(q.getLeft());
+            sb.append(") ");
+            sb.append(q.getKind().getText());
+            sb.append(" ");
+            break;
+        case ANY:
+        case ALL:
+            sb.append("(");
+            visit(q.getLeft());
+            sb.append(") ");
+            sb.append(q.getComparison());
+            sb.append(" ");
+            sb.append(q.getKind().getText());
+            sb.append(" ");
+            break;
+        default:
+            throw new AssertionError(q.getKind());
+        }
+        sb.append("(");
+        visit(q.getSelect());
+        sb.append(")");
     }
 
     private void visit(DamengCaseOperation c) {
