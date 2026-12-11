@@ -19,6 +19,10 @@ public final class DamengErrors {
         List<String> errors = new ArrayList<>();
         errors.add("Divide zero"); // [-6103]
         errors.add("Data overflow"); // [-6102]
+        // datetime arithmetic out of range: DATE '9999-12-31' + 1, ADD_MONTHS(DATE '9999-12-01', 1)
+        errors.add("Datetime overflow"); // [-6112]
+        errors.add("year must be between"); // [-6132] year must be between -4713 and +9999, and not be 0
+        errors.add("Invalid datetime value"); // [-6118]
         return errors;
     }
 
@@ -38,6 +42,9 @@ public final class DamengErrors {
         errors.add("Data lose"); // Data lose,Column[C0]
         errors.add("Data overflow");
         errors.add("Divide zero");
+        errors.add("Datetime overflow");
+        errors.add("year must be between");
+        errors.add("Invalid datetime value");
         errors.add("Violate not null constraint"); // Violate not null constraint on [C1]
         errors.add("Violate unique constraint"); // Violate unique constraint on [T1][C0]
         return errors;

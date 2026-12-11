@@ -1,6 +1,9 @@
 package sqlancer.dameng.gen;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -10,6 +13,7 @@ import sqlancer.common.gen.NoRECGenerator;
 import sqlancer.common.gen.TLPWhereGenerator;
 import sqlancer.common.gen.TypedExpressionGenerator;
 import sqlancer.common.schema.AbstractTables;
+import sqlancer.dameng.DamengBugs;
 import sqlancer.dameng.DamengProvider.DamengGlobalState;
 import sqlancer.dameng.DamengSchema.DamengColumn;
 import sqlancer.dameng.DamengSchema.DamengCompositeDataType;
@@ -27,9 +31,11 @@ import sqlancer.dameng.ast.DamengCaseOperation;
 import sqlancer.dameng.ast.DamengColumnReference;
 import sqlancer.dameng.ast.DamengConstant;
 import sqlancer.dameng.ast.DamengExpression;
+import sqlancer.dameng.ast.DamengExtract;
 import sqlancer.dameng.ast.DamengFunction;
 import sqlancer.dameng.ast.DamengInOperation;
 import sqlancer.dameng.ast.DamengJoin;
+import sqlancer.dameng.ast.DamengKeyword;
 import sqlancer.dameng.ast.DamengSelect;
 import sqlancer.dameng.ast.DamengTableReference;
 import sqlancer.dameng.ast.DamengUnaryPostfixOperation;
@@ -39,8 +45,9 @@ import sqlancer.dameng.ast.DamengUnaryPrefixOperation.DamengUnaryPrefixOperator;
 
 /**
  * A typed expression generator. Every operand has the type its operator expects, so that a query should never fail on
- * an implicit conversion; BOOLEAN is only produced by predicates, since DM's SQL (like Oracle's) has no boolean columns
- * or literals.
+ * an implicit conversion. PREDICATE and BOOLEAN are kept apart because DM keeps them apart (see
+ * {@link DamengDataType}): a predicate is never used as a value, and a BOOLEAN value can stand where a condition is
+ * expected.
  */
 public final class DamengExpressionGenerator
         extends TypedExpressionGenerator<DamengExpression, DamengColumn, DamengCompositeDataType>
@@ -50,16 +57,20 @@ public final class DamengExpressionGenerator
     private final DamengGlobalState globalState;
     private List<DamengTable> tables;
 
-    private enum BooleanExpression {
-        LOGICAL, NOT, COMPARISON, IS_NULL, BETWEEN, IN, LIKE
+    private enum PredicateExpression {
+        LOGICAL, NOT, COMPARISON, IS_NULL, BETWEEN, IN, LIKE, BOOLEAN_VALUE
     }
 
     private enum NumericExpression {
-        ARITHMETIC, UNARY, FUNCTION, CASE
+        ARITHMETIC, UNARY, FUNCTION, CASE, FROM_DATETIME
     }
 
     private enum StringExpression {
         CONCAT, FUNCTION, CASE
+    }
+
+    private enum DatetimeExpression {
+        ADD_DAYS_OPERATOR, FUNCTION, CASE
     }
 
     public DamengExpressionGenerator(DamengGlobalState globalState) {
@@ -76,28 +87,37 @@ public final class DamengExpressionGenerator
             return generateLeafNode(type);
         }
         switch (type.getType()) {
+        case PREDICATE:
+            return generatePredicate(depth);
         case BOOLEAN:
-            return generateBooleanExpression(depth);
+            // TODO(dameng): other functions returning BOOLEAN
+            return generateCase(type, depth);
         case INT:
         case DECIMAL:
         case DOUBLE:
             return generateNumericExpression(type.getType(), depth);
         case VARCHAR:
             return generateStringExpression(depth);
+        case DATE:
+        case TIMESTAMP:
+            return generateDateExpression(type.getType(), depth);
+        case TIME:
+            // DM has no TIME arithmetic ("TIME '12:00:00' + 1" is a type mismatch)
+            return generateCase(type, depth);
         default:
             throw new AssertionError(type.getType());
         }
     }
 
-    private DamengExpression generateBooleanExpression(int depth) {
+    private DamengExpression generatePredicate(int depth) {
         DamengCompositeDataType operandType = getRandomType();
-        switch (Randomly.fromOptions(BooleanExpression.values())) {
+        DamengCompositeDataType predicate = type(DamengDataType.PREDICATE);
+        switch (Randomly.fromOptions(PredicateExpression.values())) {
         case LOGICAL:
-            return new DamengBinaryOperation(generateExpression(type(DamengDataType.BOOLEAN), depth + 1),
-                    generateExpression(type(DamengDataType.BOOLEAN), depth + 1),
-                    DamengBinaryLogicalOperator.getRandom());
+            return new DamengBinaryOperation(generateExpression(predicate, depth + 1),
+                    generateExpression(predicate, depth + 1), DamengBinaryLogicalOperator.getRandom());
         case NOT:
-            return new DamengUnaryPrefixOperation(generateExpression(type(DamengDataType.BOOLEAN), depth + 1),
+            return new DamengUnaryPrefixOperation(generateExpression(predicate, depth + 1),
                     DamengUnaryPrefixOperator.NOT);
         case COMPARISON:
             return new DamengBinaryOperation(generateExpression(operandType, depth + 1),
@@ -115,9 +135,19 @@ public final class DamengExpressionGenerator
         case LIKE:
             return new DamengBinaryOperation(generateExpression(type(DamengDataType.VARCHAR), depth + 1),
                     generateExpression(type(DamengDataType.VARCHAR), depth + 1), DamengLikeOperator.getRandom());
+        case BOOLEAN_VALUE:
+            return booleanValueAsPredicate(generateExpression(type(DamengDataType.BOOLEAN), depth + 1));
         default:
             throw new AssertionError();
         }
+    }
+
+    // a bare NULL is rejected as a condition ("WHERE NULL": [-4104] Expression used as query condition)
+    private static DamengExpression booleanValueAsPredicate(DamengExpression value) {
+        if (value instanceof DamengConstant && ((DamengConstant) value).isNull()) {
+            return DamengConstant.createBoolean(Randomly.getBoolean());
+        }
+        return value;
     }
 
     private DamengExpression generateNumericExpression(DamengDataType t, int depth) {
@@ -144,9 +174,40 @@ public final class DamengExpressionGenerator
             return function(name, generateExpression(type, depth + 1));
         case CASE:
             return generateCase(type, depth);
+        case FROM_DATETIME:
+            return generateNumberFromDatetime(t, depth);
         default:
             throw new AssertionError();
         }
+    }
+
+    // EXTRACT returns an integer for every field but SECOND, which is a DOUBLE; DATEDIFF returns an integer
+    private DamengExpression generateNumberFromDatetime(DamengDataType t, int depth) {
+        if (t == DamengDataType.DECIMAL) {
+            return generateCase(type(t), depth);
+        }
+        if (t == DamengDataType.DOUBLE) {
+            return new DamengExtract(DamengExtract.Field.SECOND, generateExpression(
+                    type(Randomly.fromOptions(DamengDataType.TIME, DamengDataType.TIMESTAMP)), depth + 1));
+        }
+        if (Randomly.getBoolean()) {
+            DamengExtract.Field field = Randomly.fromOptions(DamengExtract.Field.YEAR, DamengExtract.Field.MONTH,
+                    DamengExtract.Field.DAY, DamengExtract.Field.HOUR, DamengExtract.Field.MINUTE);
+            DamengDataType source;
+            if (field == DamengExtract.Field.HOUR || field == DamengExtract.Field.MINUTE) {
+                source = Randomly.fromOptions(DamengDataType.TIME, DamengDataType.TIMESTAMP);
+            } else {
+                source = Randomly.fromOptions(DamengDataType.DATE, DamengDataType.TIMESTAMP);
+            }
+            return new DamengExtract(field, generateExpression(type(source), depth + 1));
+        }
+        String unit = Randomly.fromOptions("YEAR", "MONTH", "DAY", "HOUR", "MINUTE");
+        return function("DATEDIFF", new DamengKeyword(unit), generateDateOrTimestamp(depth + 1),
+                generateDateOrTimestamp(depth + 1));
+    }
+
+    private DamengExpression generateDateOrTimestamp(int depth) {
+        return generateExpression(type(Randomly.fromOptions(DamengDataType.DATE, DamengDataType.TIMESTAMP)), depth);
     }
 
     private DamengExpression generateStringExpression(int depth) {
@@ -165,9 +226,38 @@ public final class DamengExpressionGenerator
         }
     }
 
+    // DATE and TIMESTAMP: "+ n" / "- n" add days and keep the type; ADD_DAYS, ADD_MONTHS and LAST_DAY return a DATE
+    private DamengExpression generateDateExpression(DamengDataType t, int depth) {
+        DamengCompositeDataType type = type(t);
+        switch (Randomly.fromOptions(DatetimeExpression.values())) {
+        case ADD_DAYS_OPERATOR:
+            return new DamengBinaryOperation(generateExpression(type, depth + 1),
+                    generateExpression(type(DamengDataType.INT), depth + 1),
+                    Randomly.fromOptions(DamengBinaryArithmeticOperator.ADD, DamengBinaryArithmeticOperator.SUB));
+        case FUNCTION:
+            if (t == DamengDataType.TIMESTAMP) {
+                return generateCase(type, depth);
+            }
+            switch (Randomly.fromOptions("ADD_DAYS", "ADD_MONTHS", "LAST_DAY")) {
+            case "ADD_DAYS":
+                return function("ADD_DAYS", generateDateOrTimestamp(depth + 1),
+                        generateExpression(type(DamengDataType.INT), depth + 1));
+            case "ADD_MONTHS":
+                return function("ADD_MONTHS", generateDateOrTimestamp(depth + 1),
+                        generateExpression(type(DamengDataType.INT), depth + 1));
+            default:
+                return function("LAST_DAY", generateDateOrTimestamp(depth + 1));
+            }
+        case CASE:
+            return generateCase(type, depth);
+        default:
+            throw new AssertionError();
+        }
+    }
+
     private DamengExpression generateCase(DamengCompositeDataType type, int depth) {
         int n = Randomly.smallNumber() + 1;
-        List<DamengExpression> conditions = generateExpressions(type(DamengDataType.BOOLEAN), n, depth + 1);
+        List<DamengExpression> conditions = generateExpressions(type(DamengDataType.PREDICATE), n, depth + 1);
         List<DamengExpression> results = generateExpressions(type, n, depth + 1);
         DamengExpression elseExpr = Randomly.getBoolean() ? generateExpression(type, depth + 1) : null;
         return new DamengCaseOperation(conditions, results, elseExpr);
@@ -183,7 +273,11 @@ public final class DamengExpressionGenerator
 
     @Override
     public DamengExpression generateLeafNode(DamengCompositeDataType type) {
-        if (type.getType() == DamengDataType.BOOLEAN) {
+        if (type.getType() == DamengDataType.PREDICATE) {
+            if (canGenerateColumnOfType(type(DamengDataType.BOOLEAN))
+                    && Randomly.getBooleanWithRatherLowProbability()) {
+                return generateColumn(type(DamengDataType.BOOLEAN));
+            }
             DamengCompositeDataType operandType = getRandomType();
             return new DamengBinaryOperation(super.generateLeafNode(operandType), super.generateLeafNode(operandType),
                     DamengBinaryComparisonOperator.getRandom());
@@ -193,8 +287,19 @@ public final class DamengExpressionGenerator
 
     @Override
     public DamengExpression generateConstant(DamengCompositeDataType type) {
+        if (type.getType() == DamengDataType.PREDICATE) {
+            return generateLeafNode(type);
+        }
         if (Randomly.getBooleanWithSmallProbability()) {
-            return DamengConstant.createNull();
+            switch (type.getType()) {
+            case BOOLEAN:
+            case DATE:
+            case TIME:
+            case TIMESTAMP:
+                return DamengConstant.createTypedNull(type.getType().name());
+            default:
+                return DamengConstant.createNull();
+            }
         }
         Randomly r = globalState.getRandomly();
         switch (type.getType()) {
@@ -211,10 +316,52 @@ public final class DamengExpressionGenerator
         case VARCHAR:
             return DamengConstant.createString(r.getString());
         case BOOLEAN:
-            return generateLeafNode(type);
+            return DamengConstant.createBoolean(Randomly.getBoolean());
+        case DATE:
+            return DamengConstant.createDate(randomDate());
+        case TIME:
+            return DamengConstant.createTime(randomTime());
+        case TIMESTAMP:
+            return DamengConstant.createTimestamp(randomDate(), randomTime());
         default:
             throw new AssertionError(type.getType());
         }
+    }
+
+    /**
+     * A date that is valid in DM's calendar. Mostly recent years, sometimes any year from 1 to 9999, and sometimes an
+     * edge. DM uses the Julian calendar before 1582-10-15 (like Oracle) and silently moves the ten dropped days
+     * 1582-10-05..14 to 1582-10-15, so these are avoided; every other proleptic Gregorian date is also a valid Julian
+     * one. Year 0 is invalid, and arithmetic around year 1 can produce it (robotslacker/sqlancer#1).
+     *
+     * @return a random valid date
+     */
+    private static LocalDate randomDate() {
+        int year;
+        if (Randomly.getBooleanWithRatherLowProbability()) {
+            year = Randomly.fromOptions(1, 1582, 1583, 1900, 1970, 2000, 2038, 9999);
+        } else if (Randomly.getBooleanWithRatherLowProbability()) {
+            year = (int) Randomly.getNotCachedInteger(1, 10000);
+        } else {
+            year = (int) Randomly.getNotCachedInteger(1900, 2101);
+        }
+        int month = (int) Randomly.getNotCachedInteger(1, 13);
+        int maxDay = YearMonth.of(year, month).lengthOfMonth();
+        int day = Randomly.getBooleanWithRatherLowProbability() ? maxDay
+                : (int) Randomly.getNotCachedInteger(1, maxDay + 1);
+        if (year == 1582 && month == 10 && day >= 5 && day <= 14) {
+            day = 15;
+        }
+        return LocalDate.of(year, month, day);
+    }
+
+    private static LocalTime randomTime() {
+        if (Randomly.getBooleanWithRatherLowProbability()) {
+            return Randomly.fromOptions(LocalTime.MIDNIGHT, LocalTime.NOON, LocalTime.of(23, 59, 59, 999_999_000));
+        }
+        int micros = Randomly.getBoolean() ? 0 : (int) Randomly.getNotCachedInteger(0, 1_000_000);
+        return LocalTime.of((int) Randomly.getNotCachedInteger(0, 24), (int) Randomly.getNotCachedInteger(0, 60),
+                (int) Randomly.getNotCachedInteger(0, 60), micros * 1000);
     }
 
     @Override
@@ -238,7 +385,7 @@ public final class DamengExpressionGenerator
 
     @Override
     public DamengExpression generatePredicate() {
-        return generateExpression(type(DamengDataType.BOOLEAN));
+        return generateExpression(type(DamengDataType.PREDICATE));
     }
 
     @Override
@@ -283,6 +430,9 @@ public final class DamengExpressionGenerator
             joinColumns.addAll(right.getColumns());
             DamengExpressionGenerator joinGen = new DamengExpressionGenerator(globalState).setColumns(joinColumns);
             DamengJoin.JoinType joinType = DamengJoin.JoinType.getRandom();
+            if (DamengBugs.bug2 && joinType == DamengJoin.JoinType.FULL) {
+                joinType = Randomly.fromOptions(DamengJoin.JoinType.LEFT, DamengJoin.JoinType.RIGHT);
+            }
             DamengExpression on = joinType == DamengJoin.JoinType.CROSS ? null : joinGen.generatePredicate();
             joins.add(new DamengJoin(new DamengTableReference(left), new DamengTableReference(right), joinType, on));
         }

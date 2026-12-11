@@ -47,11 +47,20 @@ public final class TestOracleUtils {
     public static String getUnexpectedErrorMessage(AssertionError error) {
         String message = error.getMessage();
         Throwable current = error.getCause();
+        Throwable innermost = null;
         while (current != null) {
             if (current.getMessage() != null) {
                 message = current.getMessage();
             }
+            innermost = current;
             current = current.getCause();
+        }
+        // an exception without a message (e.g. a NullPointerException in a JDBC driver) would otherwise be reported
+        // with the message of the exception wrapping it, often just the query
+        if (innermost != null && innermost.getMessage() == null) {
+            StackTraceElement[] trace = innermost.getStackTrace();
+            message = innermost.getClass().getName() + (trace.length == 0 ? "" : " at " + trace[0]) + " (in: " + message
+                    + ")";
         }
         return message;
     }

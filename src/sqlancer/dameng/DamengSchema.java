@@ -22,23 +22,33 @@ import sqlancer.dameng.DamengProvider.DamengGlobalState;
 public class DamengSchema extends AbstractSchema<DamengGlobalState, DamengSchema.DamengTable> {
 
     /**
-     * The type categories the expression generator works with. BOOLEAN is the type of predicates only: DM, like Oracle,
-     * has no boolean column type in SQL.
+     * The type categories the expression generator works with. DM separates predicates from values: a comparison, IS
+     * NULL, LIKE, AND, OR or NOT is a PREDICATE, which can only stand where a condition is expected (WHERE, ON, CASE
+     * WHEN, an operand of AND/OR/NOT) and can neither be compared, nor tested with IS NULL, nor selected. A BOOLEAN is
+     * a value (a column, TRUE, FALSE, a CASE): it can be stored, compared and selected, and can also stand as a
+     * condition.
      */
     public enum DamengDataType {
-        INT, DECIMAL, DOUBLE, VARCHAR, BOOLEAN;
+        INT, DECIMAL, DOUBLE, VARCHAR, BOOLEAN, DATE, TIME, TIMESTAMP, PREDICATE;
 
         public static DamengDataType getRandomStorable() {
-            return Randomly.fromOptions(INT, DECIMAL, DOUBLE, VARCHAR);
+            return Randomly.fromOptions(INT, DECIMAL, DOUBLE, VARCHAR, BOOLEAN, DATE, TIME, TIMESTAMP);
         }
 
         public boolean isNumeric() {
             return this == INT || this == DECIMAL || this == DOUBLE;
         }
+
+        public boolean isDatetime() {
+            return this == DATE || this == TIME || this == TIMESTAMP;
+        }
     }
 
-    /** A column type as written in DDL, e.g. {@code NUMBER(10,2)} or {@code VARCHAR(20)}. */
+    /** A column type as written in DDL, e.g. {@code NUMBER(10,2)}, {@code VARCHAR(20)} or {@code TIMESTAMP(3)}. */
     public static class DamengCompositeDataType {
+
+        /** For TIME and TIMESTAMP: the fractional second precision was not given. */
+        public static final int DEFAULT_PRECISION = -1;
 
         private final DamengDataType type;
         private final String typeName;
@@ -53,7 +63,7 @@ public class DamengSchema extends AbstractSchema<DamengGlobalState, DamengSchema
         }
 
         public static DamengCompositeDataType fromType(DamengDataType type) {
-            return new DamengCompositeDataType(type, type.name(), 0, 0);
+            return new DamengCompositeDataType(type, type.name(), DEFAULT_PRECISION, 0);
         }
 
         public static DamengCompositeDataType getRandomStorable() {
@@ -72,9 +82,22 @@ public class DamengSchema extends AbstractSchema<DamengGlobalState, DamengSchema
             case VARCHAR:
                 return new DamengCompositeDataType(type, Randomly.fromOptions("VARCHAR", "VARCHAR2", "CHAR"),
                         (int) Randomly.getNotCachedInteger(1, 50), 0);
+            case BOOLEAN:
+                return new DamengCompositeDataType(type, Randomly.fromOptions("BOOLEAN", "BOOL"), 0, 0);
+            case DATE:
+                return new DamengCompositeDataType(type, "DATE", 0, 0);
+            case TIME:
+                return new DamengCompositeDataType(type, "TIME", randomFractionalPrecision(), 0);
+            case TIMESTAMP:
+                return new DamengCompositeDataType(type, Randomly.fromOptions("TIMESTAMP", "DATETIME"),
+                        randomFractionalPrecision(), 0);
             default:
                 throw new AssertionError(type);
             }
+        }
+
+        private static int randomFractionalPrecision() {
+            return Randomly.getBoolean() ? DEFAULT_PRECISION : (int) Randomly.getNotCachedInteger(0, 7);
         }
 
         public DamengDataType getType() {
@@ -96,6 +119,9 @@ public class DamengSchema extends AbstractSchema<DamengGlobalState, DamengSchema
                 return String.format("%s(%d,%d)", typeName, precision, scale);
             case VARCHAR:
                 return String.format("%s(%d)", typeName, precision);
+            case TIME:
+            case TIMESTAMP:
+                return precision == DEFAULT_PRECISION ? typeName : String.format("%s(%d)", typeName, precision);
             default:
                 return typeName;
             }
@@ -230,6 +256,17 @@ public class DamengSchema extends AbstractSchema<DamengGlobalState, DamengSchema
         case "VARCHAR":
         case "VARCHAR2":
             return new DamengCompositeDataType(DamengDataType.VARCHAR, t, length, 0);
+        case "BOOLEAN":
+        case "BOOL":
+            return new DamengCompositeDataType(DamengDataType.BOOLEAN, t, 0, 0);
+        case "DATE":
+            return new DamengCompositeDataType(DamengDataType.DATE, t, 0, 0);
+        case "TIME":
+            // DATA_SCALE holds the fractional second precision
+            return new DamengCompositeDataType(DamengDataType.TIME, t, scale, 0);
+        case "TIMESTAMP":
+        case "DATETIME":
+            return new DamengCompositeDataType(DamengDataType.TIMESTAMP, t, scale, 0);
         default:
             throw new AssertionError("unsupported DM type " + dataType);
         }

@@ -9,6 +9,8 @@ SQL="$(cat "${1:-/dev/stdin}")"
 TMP="/tmp/sqlancer-sql.$$.sql"
 # the SQL and the login go through stdin, so neither shows up in the remote process list
 {
+    # run every statement and report its error, instead of stopping at the first one (SQL_STOP_ON_ERROR=1 to stop)
+    [ "${SQL_STOP_ON_ERROR:-0}" = 1 ] || printf 'WHENEVER SQLERROR CONTINUE;\n'
     printf '%s\n' "$SQL"
     printf '\nEXIT\n'
 } | rsh_retry "cat > $TMP && cd $(shq "$DM_HOME/bin") && timeout $SQL_TIMEOUT ./disql -S \

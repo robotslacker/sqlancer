@@ -4,7 +4,9 @@ import sqlancer.common.ast.newast.NewToStringVisitor;
 import sqlancer.dameng.ast.DamengCaseOperation;
 import sqlancer.dameng.ast.DamengConstant;
 import sqlancer.dameng.ast.DamengExpression;
+import sqlancer.dameng.ast.DamengExtract;
 import sqlancer.dameng.ast.DamengJoin;
+import sqlancer.dameng.ast.DamengKeyword;
 import sqlancer.dameng.ast.DamengSelect;
 
 public class DamengToStringVisitor extends NewToStringVisitor<DamengExpression> {
@@ -25,6 +27,15 @@ public class DamengToStringVisitor extends NewToStringVisitor<DamengExpression> 
             visit((DamengJoin) expr);
         } else if (expr instanceof DamengCaseOperation) {
             visit((DamengCaseOperation) expr);
+        } else if (expr instanceof DamengExtract) {
+            DamengExtract extract = (DamengExtract) expr;
+            sb.append("EXTRACT(");
+            sb.append(extract.getField());
+            sb.append(" FROM ");
+            visit(extract.getExpr());
+            sb.append(")");
+        } else if (expr instanceof DamengKeyword) {
+            sb.append(((DamengKeyword) expr).getKeyword());
         } else {
             throw new AssertionError(expr.getClass());
         }
