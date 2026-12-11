@@ -19,6 +19,11 @@ public final class DamengBugs {
     // the subquery selects a column that an outer join of the enclosing query padded with NULL
     public static boolean bug5 = true;
 
+    // https://github.com/robotslacker/sqlancer/issues/7: with an index on a VARCHAR column, GROUP BY and UNION split
+    // equal strings into several groups when they alternate with strings that compare equal to them but for trailing
+    // spaces ('' and ' '); string constants get no trailing spaces, so that such pairs are rare
+    public static boolean bug7 = true;
+
     private DamengBugs() {
     }
 

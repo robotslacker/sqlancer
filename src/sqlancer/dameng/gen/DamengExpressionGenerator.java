@@ -483,7 +483,11 @@ public final class DamengExpressionGenerator
             }
             return DamengConstant.createDouble(d);
         case VARCHAR:
-            return DamengConstant.createString(r.getString());
+            String str = r.getString();
+            if (DamengBugs.bug7) {
+                str = str.replaceAll(" +$", "");
+            }
+            return DamengConstant.createString(str);
         case BOOLEAN:
             return DamengConstant.createBoolean(Randomly.getBoolean());
         case DATE:
