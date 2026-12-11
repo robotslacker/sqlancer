@@ -34,15 +34,22 @@ REMOTE="$SSH_USER@$SSH_HOST"
 
 log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*" >&2; }
 
-# retry CMD...: run CMD until it succeeds, with exponential backoff; fails after RETRY_MAX attempts.
+# retry CODES CMD...: run CMD until it succeeds, with exponential backoff, but only while it fails with one of the
+# space-separated exit CODES (network failures); any other failure is returned at once, since repeating it cannot
+# help. Fails after RETRY_MAX attempts.
 retry() {
-    local attempt=1 delay=5 rc
+    local codes=" $1 " attempt=1 delay=5 rc
+    shift
     while true; do
         set +e
         "$@"
         rc=$?
         set -e
         [ $rc -eq 0 ] && return 0
+        case "$codes" in
+        *" $rc "*) ;;
+        *) return $rc ;;
+        esac
         if [ $attempt -ge "$RETRY_MAX" ]; then
             log "giving up after $attempt attempts (exit $rc): $*"
             return $rc
@@ -55,15 +62,19 @@ retry() {
     done
 }
 
+# ssh exits 255 on connection errors; rsync uses 10/12 (socket, stream), 30/35 (timeouts) and 255 (from ssh).
+SSH_RETRY_CODES="255"
+RSYNC_RETRY_CODES="10 12 30 35 255"
+
 # rsh 'command': run a command on the remote host once (no retry).
 rsh() { ssh "${SSH_OPTS[@]}" "$REMOTE" "$@"; }
 
 # rsh_retry 'command': only for idempotent commands.
-rsh_retry() { retry ssh "${SSH_OPTS[@]}" "$REMOTE" "$@"; }
+rsh_retry() { retry "$SSH_RETRY_CODES" ssh "${SSH_OPTS[@]}" "$REMOTE" "$@"; }
 
 # rsync_retry SRC... DEST: resumable copy; partial files are kept and continued on the next attempt.
 rsync_retry() {
-    retry rsync -rtz --partial --timeout="$RSYNC_TIMEOUT" -e "ssh ${SSH_OPTS[*]}" "$@"
+    retry "$RSYNC_RETRY_CODES" rsync -rtz --partial --timeout="$RSYNC_TIMEOUT" -e "ssh ${SSH_OPTS[*]}" "$@"
 }
 
 # Quote one argument for a remote shell.

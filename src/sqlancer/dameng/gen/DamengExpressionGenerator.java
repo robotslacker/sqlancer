@@ -248,7 +248,12 @@ public final class DamengExpressionGenerator
 
     @Override
     public DamengExpression isNull(DamengExpression expr) {
-        return new DamengUnaryPostfixOperation(expr, DamengUnaryPostfixOperator.IS_NULL);
+        // DM, like Oracle, rejects IS NULL on a predicate ("(a = b) IS NULL" is a syntax error), so the predicate is
+        // mapped to a value first: the CASE yields NULL exactly when the predicate is unknown
+        DamengExpression asValue = new DamengCaseOperation(
+                List.of(expr, new DamengUnaryPrefixOperation(expr, DamengUnaryPrefixOperator.NOT)),
+                List.of(DamengConstant.createInt(1), DamengConstant.createInt(0)), null);
+        return new DamengUnaryPostfixOperation(asValue, DamengUnaryPostfixOperator.IS_NULL);
     }
 
     @Override

@@ -3,7 +3,7 @@
 . "$(dirname "$0")/common.sh"
 log "ssh to $REMOTE ..."
 rsh_retry "set -u
-echo \"host: \$(hostname)  disk free: \$(df -h $(shq "$REMOTE_DIR") 2>/dev/null | tail -n1 | awk '{print \$4}')\"
+echo \"host: \$(hostname)  disk free: \$(df -h $(shq "$(dirname "$REMOTE_DIR")") 2>/dev/null | tail -n1 | awk '{print \$4}')\"
 command -v rsync >/dev/null && echo 'rsync: ok' || echo 'rsync: MISSING (needed by deploy/fetch)'
 $(shq "$REMOTE_JAVA") -version 2>&1 | head -n1 | sed 's/^/java: /'
 ls -l $(shq "$REMOTE_DIR")/app/current.jar 2>/dev/null | sed 's/^/jar: /' || echo 'jar: not deployed'

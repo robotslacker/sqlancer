@@ -7,11 +7,8 @@ import java.util.regex.Pattern;
 import sqlancer.common.query.ExpectedErrors;
 
 /**
- * Errors that a generated statement may legitimately raise.
- *
- * TODO(dameng): every entry here is a first guess from DM's documentation and must be checked against a real server. DM
- * reports messages in Chinese or English depending on the server's language setting, so both are listed where the
- * wording is known; the error codes (e.g. "[-6103]") are the most reliable part to match on.
+ * Errors that a generated statement may legitimately raise, as DM V9 (9.1.0.55) reports them: English text, from runs
+ * against a real server. The JDBC message is matched as a substring; patterns are for messages with names in them.
  */
 public final class DamengErrors {
 
@@ -20,28 +17,12 @@ public final class DamengErrors {
 
     public static List<String> getExpressionErrors() {
         List<String> errors = new ArrayList<>();
-        // division by zero
-        errors.add("除零错误");
-        errors.add("Division by zero");
-        errors.add("divisor is zero");
-        // numeric overflow
-        errors.add("数据溢出");
-        errors.add("数值溢出");
-        errors.add("Numeric overflow");
-        errors.add("overflow");
-        // implicit conversion
-        errors.add("数据类型转换失败");
-        errors.add("无效的数字");
-        errors.add("Data type conversion failed");
-        errors.add("Invalid number");
-        // string too long for the result
-        errors.add("字符串截断");
-        errors.add("String truncated");
+        errors.add("Divide zero"); // [-6103]
+        errors.add("Data overflow"); // [-6102]
         return errors;
     }
 
     public static List<Pattern> getExpressionErrorPatterns() {
-        // TODO(dameng): add patterns for messages that carry object names, once seen on a real server
         return new ArrayList<>();
     }
 
@@ -52,22 +33,13 @@ public final class DamengErrors {
 
     public static List<String> getInsertUpdateErrors() {
         List<String> errors = new ArrayList<>();
-        errors.add("违反表"); // 违反表[T0]唯一性约束
-        errors.add("唯一性约束");
-        errors.add("violate unique constraint");
-        errors.add("unique constraint");
-        errors.add("不能为空");
-        errors.add("cannot be null");
-        errors.add("NOT NULL");
-        errors.add("违反CHECK约束");
-        errors.add("CHECK constraint");
-        errors.add("列长度超出定义");
-        errors.add("字符串截断");
-        errors.add("String truncated");
-        errors.add("too large");
-        errors.add("数据溢出");
-        errors.add("数值溢出");
-        errors.add("overflow");
+        errors.add("is out of range"); // Precision of column [C2] is out of range
+        errors.add("out of length"); // Column [C1] out of length
+        errors.add("Data lose"); // Data lose,Column[C0]
+        errors.add("Data overflow");
+        errors.add("Divide zero");
+        errors.add("Violate not null constraint"); // Violate not null constraint on [C1]
+        errors.add("Violate unique constraint"); // Violate unique constraint on [T1][C0]
         return errors;
     }
 
@@ -76,14 +48,9 @@ public final class DamengErrors {
     }
 
     public static void addIndexErrors(ExpectedErrors errors) {
-        errors.add("已存在"); // name already used
-        errors.add("already exists");
-        errors.add("重复");
-        errors.add("duplicate");
-        errors.add("唯一性约束");
-        errors.add("unique constraint");
-        errors.add("超过"); // too many key columns / key too long
-        errors.add("exceed");
+        errors.add("such column list already indexed");
+        errors.add("Violate unique constraint"); // CREATE UNIQUE INDEX on duplicate values
+        errors.add("already exists"); // Index [T0_I0] already exists
     }
 
 }

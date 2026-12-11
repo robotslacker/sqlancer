@@ -5,20 +5,22 @@
 ## 一次性准备
 
 1. `cp remote.env.example remote.env`，按实际填写（`remote.env` 已在 .gitignore 中）。
-2. 远端需要：bash、rsync、Java 11+、能连 DM 的网络。可以免密 ssh 登录（BatchMode，不会弹出密码提示）。
-3. `DM_JDBC_JAR` 指向与服务端版本匹配的 DM JDBC 驱动 jar（由用户提供，不走 Maven）。
+2. 远端需要：bash、rsync、Java 11+、Maven 3.6+（远端编译用，`~/.m2/settings.xml` 配置国内镜像）、能连 DM 的网络。可以免密 ssh 登录（BatchMode，不会弹出密码提示）。
+3. DM JDBC 驱动：`REMOTE_DM_JDBC_JAR` 指向远端已有的驱动（DM 安装目录 `drivers/jdbc/` 下），或用 `DM_JDBC_JAR` 从本机推送。不走 Maven。
 4. `./doctor.sh`：检查 ssh、rsync、Java、已部署的 jar 和驱动、DM 端口。
 
 ## 日常流程
 
 ```bash
-./deploy.sh                       # 本地 mvn package，推送 sqlancer jar（约 4 MB）+ 驱动 + 远端脚本 + 连接配置
+./deploy.sh                       # 同步源码增量（几 KB），在远端用 Maven 编译；--local-build 则本地编译后推送 jar（约 4 MB，慢）
 RUN=$(./run.sh --num-threads 4 --timeout-seconds 3600 dameng --oracle NOREC)   # 立即返回 run id
 ./status.sh                       # 所有 run 的状态（输出很小，可以频繁调用）
 ./fetch.sh                        # 拉回 summary、每个 run 的元数据/stdout 尾部/bug 日志
 python3 report.py "$LOCAL_REPORT_DIR"   # 生成 REPORT.md
 ./watch.sh 15                     # 常驻：每 15 分钟 fetch + report；网络断了下次再试，不退出
 ./stop.sh "$RUN"
+ssh root@HOST /opt/sqlancer-dm/bin/triage.sh "$RUN" 2   # 在远端按 DM 报错信息分组统计，每组给 2 个例子（输出很小）
+echo 'SELECT * FROM V$VERSION;' | ./sql.sh            # 用 disql 以管理员身份执行 SQL（自动追加 EXIT，有超时）
 ```
 
 `--host/--port/--username/--password`（以及可选的 `--connection-url`）由远端 `launch.sh` 从 `conf/dm.env` 自动加上，命令行里不用写。
@@ -26,10 +28,11 @@ python3 report.py "$LOCAL_REPORT_DIR"   # 生成 REPORT.md
 ## 远端目录结构（`$REMOTE_DIR`）
 
 ```
+build/                            同步过来的源码和远端编译产物（build.log）
 app/sqlancer-<sha256前12位>.jar   按内容命名，正在跑的任务不受新部署影响
 app/current.jar -> 最新部署的 jar
 app/driver/*.jar                  DM JDBC 驱动
-bin/launch.sh summary.sh stop.sh
+bin/launch.sh summary.sh stop.sh triage.sh
 conf/dm.env                       连接配置（600 权限）
 runs/<run id>/                    cmd.txt jar.txt pid started_at finished_at exit_code stdout.log stdout.tail logs/dameng/...
 ```

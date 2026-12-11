@@ -1,7 +1,11 @@
 # SQLancer for DM (Dameng / 达梦)
 
-Status: **skeleton, not yet run against a real server.** It compiles and passes checkstyle/PMD/format checks, but
-every DM-specific assumption below needs to be verified on the target server and against the SQL manual.
+Status: **early.** TLP_WHERE and NoREC run cleanly against DM V9 (9.1.0.55, build 20261203): 171k queries in two
+minutes with no unexpected errors. The DM-specific assumptions not yet verified are listed under TODO below.
+
+Target server settings: `COMPATIBLE_MODE=0` (so `''` is not NULL), case sensitive (unquoted names are upper-cased),
+`UNICODE_FLAG=0` (GB18030), `CALC_AS_DECIMAL=0` (`7/2` = 3 on integers). Error messages are English with a code,
+e.g. `[-6103]:Divide zero.`; `DamengErrors` lists the ones seen so far.
 
 ## Running
 
@@ -38,20 +42,17 @@ Options of `dameng`: `--oracle TLP_WHERE|NOREC` (several allowed), `--connection
 
 ## To verify on a real server (TODO)
 
-1. `ALL_TAB_COLUMNS.OWNER` / `ALL_INDEXES.TABLE_OWNER` hold the schema name, not the owning user.
-2. `DROP SCHEMA ... CASCADE`, `SET SCHEMA` and the privileges they need.
-3. Error messages: `DamengErrors` lists first guesses in Chinese and English; replace them with what the server really
-   says (language setting, error codes).
-4. Literals: `1.5E0` is read as DOUBLE and `1.5` as DECIMAL; large integer literals; `''` vs NULL (depends on
-   `COMPATIBLE_MODE`; record the mode in the report).
-5. Multi-row `INSERT ... VALUES (...), (...)`.
-6. Integer overflow and `INT / INT` semantics; `MOD`, `ROUND`, `TRUNC` on each type.
-7. Identifier case: unquoted names are folded to upper case (T0, C0); check `CASE_SENSITIVE`.
+Verified on DM9: schema per database (`DROP SCHEMA ... CASCADE`/`CREATE SCHEMA`/`SET SCHEMA`, user with the DBA
+role); the dictionary views filtered by schema name; multi-row `INSERT ... VALUES`; integer division; `''` is not
+NULL under `COMPATIBLE_MODE=0`; `IS NULL` is rejected on a predicate, so TLP's NULL partition wraps the predicate in
+a CASE.
 
-## Next steps (after the server and the manual are available)
+1. Literals: whether `1.5E0` is typed DOUBLE and `1.5` DECIMAL in every context.
+2. `MOD`, `ROUND`, `TRUNC` semantics on each type (for a future expression evaluator, PQS).
 
-- Expected errors from real runs, until a smoke run has no `unexpected-error` entries.
-- More types: DATE/TIME/TIMESTAMP, CHAR padding semantics, BINARY/VARBINARY, CLOB in limited places.
+## Next steps
+
+- More types: BOOLEAN columns (DM9 has a real BOOLEAN type), DATE/TIME/TIMESTAMP, CHAR padding semantics, BINARY/VARBINARY, CLOB in limited places.
 - Views, CAST, more functions (string, numeric, date), subqueries (EXISTS, IN (SELECT ...), scalar), GROUP BY.
 - Oracles: TLP_DISTINCT/GROUP_BY/HAVING/AGGREGATE, PQS once there is an expression evaluator, CERT/EET.
 - DM-specific features: HUGE tables, clustered primary keys (`CLUSTER PRIMARY KEY`), `COMPATIBLE_MODE` variations,

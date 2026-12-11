@@ -24,14 +24,25 @@ public class DamengIndexGenerator extends AbstractIndexGenerator<DamengColumn> {
     @Override
     public void buildStatement() {
         DamengTable table = globalState.getSchema().getRandomTableNoViewOrBailout();
-        // index names are unique per schema in DM, not per table
-        String indexName = table.getName() + "_" + globalState.getSchema().getFreeIndexName();
+        String indexName = getFreeIndexName(table);
         appendCreateIndex(Randomly.getBooleanWithRatherLowProbability());
         sb.append(indexName);
         sb.append(" ON ");
         sb.append(table.getName());
         appendIndexColumnList(table.getRandomNonEmptyColumnSubset(), true);
         DamengErrors.addIndexErrors(errors);
+    }
+
+    // index names are unique per schema in DM, not per table, and are stored in upper case
+    private String getFreeIndexName(DamengTable table) {
+        for (int i = 0;; i++) {
+            String name = table.getName() + "_I" + i;
+            boolean taken = globalState.getSchema().getDatabaseTables().stream().flatMap(t -> t.getIndexes().stream())
+                    .anyMatch(index -> index.getIndexName().equalsIgnoreCase(name));
+            if (!taken) {
+                return name;
+            }
+        }
     }
 
 }
