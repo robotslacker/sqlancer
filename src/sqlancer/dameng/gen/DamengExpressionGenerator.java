@@ -72,8 +72,6 @@ public final class DamengExpressionGenerator
     private List<DamengColumn> aggregateColumns;
     // set by getRandomJoinClauses when the query has an outer join and robotslacker/sqlancer#11 / #12 are open
     private boolean noSubqueriesForOuterJoin;
-    // robotslacker/sqlancer#16: no LIKE in the ON clause of an outer join with a view
-    private boolean noLike;
     // the WITH clause of the queries generated after setTablesAndColumns, whose tables are among the query's tables
     private List<DamengCommonTableExpression> commonTableExpressions = new ArrayList<>();
 
@@ -309,9 +307,6 @@ public final class DamengExpressionGenerator
         DamengCompositeDataType operandType = getRandomType();
         DamengCompositeDataType predicate = type(DamengDataType.PREDICATE);
         PredicateExpression kind = Randomly.fromOptions(PredicateExpression.values());
-        if (noLike && kind == PredicateExpression.LIKE) {
-            kind = PredicateExpression.COMPARISON;
-        }
         switch (kind) {
         case LOGICAL:
             return new DamengBinaryOperation(generateExpression(predicate, depth + 1),
@@ -860,11 +855,13 @@ public final class DamengExpressionGenerator
             if (DamengBugs.bug2 && joinType == DamengJoin.JoinType.FULL) {
                 joinType = Randomly.fromOptions(DamengJoin.JoinType.LEFT, DamengJoin.JoinType.RIGHT);
             }
+            if (DamengBugs.bug16 && joinType != DamengJoin.JoinType.CROSS && joinType != DamengJoin.JoinType.INNER
+                    && (left.isView() || right.isView())) {
+                joinType = DamengJoin.JoinType.INNER;
+            }
             if (DamengBugs.bug11 && joinType != DamengJoin.JoinType.CROSS && joinType != DamengJoin.JoinType.INNER) {
                 noSubqueriesForOuterJoin = true;
             }
-            joinGen.noLike = DamengBugs.bug16 && joinType != DamengJoin.JoinType.CROSS
-                    && joinType != DamengJoin.JoinType.INNER && (left.isView() || right.isView());
             DamengExpression on = joinType == DamengJoin.JoinType.CROSS ? null : joinGen.generatePredicate();
             joins.add(new DamengJoin(new DamengTableReference(left), new DamengTableReference(right), joinType, on));
         }

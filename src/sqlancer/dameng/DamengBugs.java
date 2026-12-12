@@ -65,9 +65,9 @@ public final class DamengBugs {
     // inner.c returns a value when outer.c is NULL; correlated scalar subqueries use COUNT or SUM only
     public static boolean bug15 = true;
 
-    // https://github.com/robotslacker/sqlancer/issues/16: UNION ALL of view RIGHT JOIN ... ON ... LIKE ... queries
-    // gives
-    // wrong rows (TLP partitions); outer joins with a view get no LIKE in their ON clause
+    // https://github.com/robotslacker/sqlancer/issues/16: UNION ALL of outer joins with a view over a cross join gives
+    // wrong rows (TLP partitions), with ON ... LIKE ... or with an ON clause that matches no row; joins with a view
+    // (or a common table expression) are not outer joins
     public static boolean bug16 = true;
 
     private DamengBugs() {

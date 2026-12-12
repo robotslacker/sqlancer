@@ -33,7 +33,7 @@ umask 077
     printf 'DM_HOST=%q\nDM_PORT=%q\n' "${DM_HOST:-127.0.0.1}" "${DM_PORT:-5236}"
     printf 'DM_USER=%q\nDM_PASSWORD=%q\n' "${DM_USER:?}" "${DM_PASSWORD:?}"
     printf 'DM_URL=%q\n' "${DM_URL:-}"
-    printf 'JAVA_OPTS=%q\n' "${REMOTE_JAVA_OPTS:--Xmx2g}"
+    printf 'JAVA_OPTS=%q\n' "${REMOTE_JAVA_OPTS:--Xmx6g}"
 } > "$STAGE/conf/dm.env"
 umask 022
 
