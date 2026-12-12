@@ -8,6 +8,7 @@ import sqlancer.common.query.SQLQueryAdapter;
 import sqlancer.dameng.DamengErrors;
 import sqlancer.dameng.DamengProvider.DamengGlobalState;
 import sqlancer.dameng.DamengSchema.DamengColumn;
+import sqlancer.dameng.DamengSchema.DamengDataType;
 import sqlancer.dameng.DamengSchema.DamengTable;
 import sqlancer.dameng.DamengToStringVisitor;
 
@@ -53,7 +54,32 @@ public class DamengInsertGenerator extends AbstractInsertGenerator<DamengColumn>
 
     @Override
     protected void insertValue(DamengColumn column) {
+        String nextval = nextval(globalState, column);
+        if (nextval != null) {
+            sb.append(nextval);
+            return;
+        }
         sb.append(DamengToStringVisitor.asString(gen.generateConstant(column.getType())));
+    }
+
+    /**
+     * Now and then, for a numeric or string column, the next value of a sequence of the schema; otherwise null.
+     *
+     * @param globalState
+     *            the state
+     * @param column
+     *            the column the value is for
+     *
+     * @return "SEQ.NEXTVAL" or null
+     */
+    static String nextval(DamengGlobalState globalState, DamengColumn column) {
+        List<String> sequences = globalState.getSchema().getSequences();
+        DamengDataType t = column.getType().getType();
+        if (sequences.isEmpty() || !(t.isNumeric() || t == DamengDataType.VARCHAR)
+                || !Randomly.getBooleanWithRatherLowProbability()) {
+            return null;
+        }
+        return Randomly.fromList(sequences) + ".NEXTVAL";
     }
 
 }

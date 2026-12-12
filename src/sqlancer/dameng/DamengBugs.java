@@ -73,12 +73,30 @@ public final class DamengBugs {
 
     // https://github.com/robotslacker/sqlancer/issues/18: in MERGE INTO t USING (a source over t) s ON (... s.c ...),
     // DM takes s.c for t.c and refuses to update t.c ([-4064] Columns referenced in the ON Clause cannot be updated);
-    // the ON condition of a MERGE whose source is over the target refers to no source column named like a set column
+    // the ON condition of a MERGE whose source is over the target (or over a view) refers to no source column named
+    // like
+    // a set column
     public static boolean bug18 = true;
 
     // https://github.com/robotslacker/sqlancer/issues/20: in a MERGE with an UPDATE clause, subqueries in the INSERT
     // clause (VALUES or WHERE) see the rows that the UPDATE clause changed; such INSERT clauses get no subqueries
     public static boolean bug20 = true;
+
+    // https://github.com/robotslacker/sqlancer/issues/21: a CYCLE sequence with a CACHE starts again at its bound after
+    // a cached batch wraps around, and repeats values; the sequences of the SEQUENCE oracle are not both CYCLE and
+    // cached
+    public static boolean bug21 = true;
+
+    // https://github.com/robotslacker/sqlancer/issues/22: ALTER SEQUENCE ... INCREMENT BY before the first NEXTVAL that
+    // moves the start value out of the bounds does not widen them, as the manual says it does: past the bound the
+    // sequence runs towards, NEXTVAL overflows; past the other one, NEXTVAL returns the value once, and a CYCLE
+    // sequence
+    // later starts again at the old bound; the SEQUENCE oracle does not make such changes
+    public static boolean bug22 = true;
+
+    // https://github.com/robotslacker/sqlancer/issues/23: NVL(MIN(CAST(NULL AS VARCHAR(10))), 'a') as the pattern of a
+    // LIKE fails with "Invalid number"; the NULL string constant is NULLIF('a', 'a')
+    public static boolean bug23 = true;
 
     private DamengBugs() {
     }

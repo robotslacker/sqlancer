@@ -80,16 +80,33 @@ public final class DamengExpressionGenerator
     }
 
     private enum NumericExpression {
-        ARITHMETIC, UNARY, FUNCTION, CASE, FROM_DATETIME
+        ARITHMETIC, UNARY, FUNCTION, CASE, FROM_DATETIME, GENERIC_FUNCTION
     }
 
     private enum StringExpression {
-        CONCAT, FUNCTION, CASE
+        CONCAT, FUNCTION, CASE, GENERIC_FUNCTION
     }
 
     private enum DatetimeExpression {
-        ADD_DAYS_OPERATOR, FUNCTION, CASE
+        ADD_DAYS_OPERATOR, FUNCTION, CASE, GENERIC_FUNCTION
     }
+
+    // functions that take and return values of one type, whatever the type
+    private enum GenericFunction {
+        COALESCE, NVL, IFNULL, NULLIF, GREATEST, LEAST, NVL2, DECODE
+    }
+
+    // the format elements that TRUNC and ROUND take for a datetime; the time ones leave a DATE as it is
+    private static final String[] DATE_FORMATS = { "CC", "YYYY", "YEAR", "Q", "MM", "MONTH", "DD", "DDD", "IW", "WW",
+            "W", "D", "DAY", "HH", "HH24", "MI" };
+    private static final String[] DAY_NAMES = { "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY",
+            "SUNDAY", "MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN" };
+    private static final String[] DATEADD_UNITS = { "YEAR", "QUARTER", "MONTH", "WEEK", "DAY", "HOUR", "MINUTE",
+            "SECOND", "MS" };
+    private static final String[] TO_CHAR_DATE_FORMATS = { "YYYY-MM-DD", "YYYY", "MM", "DD", "DDD", "Q", "WW", "D",
+            "DY", "MONTH", "HH24:MI:SS", "YYYY-MM-DD HH24:MI:SS.FF" };
+    private static final String[] TO_CHAR_TIME_FORMATS = { "HH24:MI:SS", "HH24", "MI", "SS", "HH24:MI:SS.FF" };
+    private static final String[] TO_CHAR_NUMBER_FORMATS = { "99999.99", "0000", "S9999", "9999999999D999" };
 
     public DamengExpressionGenerator(DamengGlobalState globalState) {
         this.globalState = globalState;
@@ -116,8 +133,7 @@ public final class DamengExpressionGenerator
         case PREDICATE:
             return generatePredicate(depth);
         case BOOLEAN:
-            // TODO(dameng): other functions returning BOOLEAN
-            return generateCase(type, depth);
+            return Randomly.getBoolean() ? generateCase(type, depth) : generateGenericFunction(type, depth);
         case INT:
         case DECIMAL:
         case DOUBLE:
@@ -129,7 +145,7 @@ public final class DamengExpressionGenerator
             return generateDateExpression(type.getType(), depth);
         case TIME:
             // DM has no TIME arithmetic ("TIME '12:00:00' + 1" is a type mismatch)
-            return generateCase(type, depth);
+            return Randomly.getBoolean() ? generateCase(type, depth) : generateGenericFunction(type, depth);
         default:
             throw new AssertionError(type.getType());
         }
@@ -397,18 +413,13 @@ public final class DamengExpressionGenerator
             return new DamengUnaryPrefixOperation(generateExpression(type, depth + 1),
                     Randomly.fromOptions(DamengUnaryPrefixOperator.PLUS, DamengUnaryPrefixOperator.MINUS));
         case FUNCTION:
-            if (t == DamengDataType.INT) {
-                if (Randomly.getBoolean()) {
-                    return function("ABS", generateExpression(type, depth + 1));
-                }
-                return function("MOD", generateExpression(type, depth + 1), generateExpression(type, depth + 1));
-            }
-            String name = Randomly.fromOptions("ABS", "CEIL", "FLOOR", "ROUND", "TRUNC", "SIGN");
-            return function(name, generateExpression(type, depth + 1));
+            return t == DamengDataType.INT ? generateIntegerFunction(depth) : generateNumericFunction(t, depth);
         case CASE:
             return generateCase(type, depth);
         case FROM_DATETIME:
             return generateNumberFromDatetime(t, depth);
+        case GENERIC_FUNCTION:
+            return generateGenericFunction(type, depth);
         default:
             throw new AssertionError();
         }
@@ -434,9 +445,129 @@ public final class DamengExpressionGenerator
             }
             return new DamengExtract(field, generateExpression(type(source), depth + 1));
         }
+        if (Randomly.getBoolean()) {
+            // YEAR(d), HOUR(t), ...: integers
+            if (Randomly.getBoolean()) {
+                return function(
+                        Randomly.fromOptions("YEAR", "MONTH", "DAY", "QUARTER", "DAYOFYEAR", "DAYOFWEEK", "WEEK"),
+                        generateDateOrTimestamp(depth + 1));
+            }
+            return function(Randomly.fromOptions("HOUR", "MINUTE", "SECOND"), generateExpression(
+                    type(Randomly.fromOptions(DamengDataType.TIME, DamengDataType.TIMESTAMP)), depth + 1));
+        }
         String unit = Randomly.fromOptions("YEAR", "MONTH", "DAY", "HOUR", "MINUTE");
         return function("DATEDIFF", new DamengKeyword(unit), generateDateOrTimestamp(depth + 1),
                 generateDateOrTimestamp(depth + 1));
+    }
+
+    // functions that return an integer (INTEGER or BIGINT)
+    private DamengExpression generateIntegerFunction(int depth) {
+        DamengCompositeDataType intType = type(DamengDataType.INT);
+        switch (Randomly.fromOptions("ABS", "MOD", "SIGN", "LENGTH", "INSTR", "LOCATE", "ASCII", "BITAND")) {
+        case "ABS":
+            return function("ABS", generateExpression(intType, depth + 1));
+        case "MOD":
+            return function("MOD", generateExpression(intType, depth + 1), generateExpression(intType, depth + 1));
+        case "SIGN":
+            return function("SIGN", generateExpression(randomNumericType(), depth + 1));
+        case "LENGTH":
+            return function("LENGTH", generateString(depth + 1));
+        case "INSTR":
+            // INSTR(s, t[, position[, occurrence]]); an occurrence below 1 is an error
+            List<DamengExpression> args = new ArrayList<>(
+                    List.of(generateString(depth + 1), generateString(depth + 1)));
+            if (Randomly.getBoolean()) {
+                args.add(smallInteger(-3, 6, depth));
+                if (Randomly.getBoolean()) {
+                    args.add(smallInteger(1, 4, depth));
+                }
+            }
+            return new DamengFunction(args, "INSTR");
+        case "LOCATE":
+            if (Randomly.getBoolean()) {
+                return function("LOCATE", generateString(depth + 1), generateString(depth + 1));
+            }
+            return function("LOCATE", generateString(depth + 1), generateString(depth + 1), smallInteger(-1, 6, depth));
+        case "ASCII":
+            return function("ASCII", generateString(depth + 1));
+        default:
+            return function("BITAND", generateExpression(intType, depth + 1), generateExpression(intType, depth + 1));
+        }
+    }
+
+    // functions for DECIMAL and DOUBLE; DM returns a DEC or a DOUBLE, depending on the function and its arguments
+    private DamengExpression generateNumericFunction(DamengDataType t, int depth) {
+        DamengCompositeDataType type = type(t);
+        switch (Randomly.fromOptions("ONE_ARGUMENT", "ROUND", "TRUNC", "POWER", "MATH", "LOG", "MONTHS_BETWEEN")) {
+        case "ONE_ARGUMENT":
+            return function(Randomly.fromOptions("ABS", "CEIL", "CEILING", "FLOOR", "ROUND", "TRUNC", "SIGN"),
+                    generateExpression(type, depth + 1));
+        case "ROUND":
+        case "TRUNC":
+            // ROUND(x, digits), TRUNC(x, digits)
+            return function(Randomly.fromOptions("ROUND", "TRUNC"), generateExpression(type, depth + 1),
+                    smallInteger(-3, 7, depth));
+        case "POWER":
+            return function("POWER", generateExpression(type, depth + 1), smallInteger(-3, 5, depth));
+        case "MATH":
+            // domain errors (SQRT(-1), LN(0)) are expected errors
+            return function(Randomly.fromOptions("SQRT", "EXP", "LN", "LOG10"), generateExpression(type, depth + 1));
+        case "LOG":
+            return function("LOG", generateExpression(type, depth + 1), generateExpression(type, depth + 1));
+        default:
+            return function("MONTHS_BETWEEN", generateDateOrTimestamp(depth + 1), generateDateOrTimestamp(depth + 1));
+        }
+    }
+
+    private static DamengCompositeDataType randomNumericType() {
+        return type(Randomly.fromOptions(DamengDataType.INT, DamengDataType.DECIMAL, DamengDataType.DOUBLE));
+    }
+
+    // a length, position, count or number of digits: mostly a small constant, sometimes any integer expression
+    private DamengExpression smallInteger(int min, int maxExclusive, int depth) {
+        if (Randomly.getBooleanWithRatherLowProbability()) {
+            return generateExpression(type(DamengDataType.INT), depth + 1);
+        }
+        return DamengConstant.createInt(Randomly.getNotCachedInteger(min, maxExclusive));
+    }
+
+    private DamengExpression generateString(int depth) {
+        return generateExpression(type(DamengDataType.VARCHAR), depth);
+    }
+
+    // COALESCE, NVL, NULLIF, GREATEST, DECODE, ...: functions whose result has the type of (some of) their arguments,
+    // which are all of the given type. DM converts the arguments to the type of the first one, so they are of one type
+    // category (not, say, a DATE and a TIMESTAMP).
+    private DamengExpression generateGenericFunction(DamengCompositeDataType type, int depth) {
+        GenericFunction f = Randomly.fromOptions(GenericFunction.values());
+        switch (f) {
+        case COALESCE:
+        case GREATEST:
+        case LEAST:
+            return new DamengFunction(generateExpressions(type, Randomly.smallNumber() + 2, depth + 1), f.name());
+        case NVL:
+        case IFNULL:
+        case NULLIF:
+            return function(f.name(), generateExpression(type, depth + 1), generateExpression(type, depth + 1));
+        case NVL2:
+            return function("NVL2", generateExpression(getRandomType(), depth + 1), generateExpression(type, depth + 1),
+                    generateExpression(type, depth + 1));
+        case DECODE:
+            // DECODE(x, search1, result1[, search2, result2][, default]); NULL matches NULL
+            DamengCompositeDataType searchType = getRandomType();
+            List<DamengExpression> args = new ArrayList<>();
+            args.add(generateExpression(searchType, depth + 1));
+            for (int i = 0; i < Randomly.smallNumber() + 1; i++) {
+                args.add(generateExpression(searchType, depth + 1));
+                args.add(generateExpression(type, depth + 1));
+            }
+            if (Randomly.getBoolean()) {
+                args.add(generateExpression(type, depth + 1));
+            }
+            return new DamengFunction(args, "DECODE");
+        default:
+            throw new AssertionError(f);
+        }
     }
 
     private DamengExpression generateDateOrTimestamp(int depth) {
@@ -450,12 +581,105 @@ public final class DamengExpressionGenerator
             return new DamengBinaryOperation(generateExpression(type, depth + 1), generateExpression(type, depth + 1),
                     DamengStringOperator.CONCAT);
         case FUNCTION:
-            String name = Randomly.fromOptions("UPPER", "LOWER", "TRIM", "LTRIM", "RTRIM");
-            return function(name, generateExpression(type, depth + 1));
+            return generateStringFunction(depth);
         case CASE:
             return generateCase(type, depth);
+        case GENERIC_FUNCTION:
+            return generateGenericFunction(type, depth);
         default:
             throw new AssertionError();
+        }
+    }
+
+    private DamengExpression generateStringFunction(int depth) {
+        String name = Randomly.fromOptions("UPPER", "LOWER", "TRIM", "LTRIM", "RTRIM", "REVERSE", "INITCAP", "CONCAT",
+                "SUBSTR", "LPAD", "RPAD", "REPLACE", "TRANSLATE", "LEFT", "RIGHT", "REPEAT", "INSERT", "CHR",
+                "TO_CHAR");
+        DamengExpression call;
+        switch (name) {
+        case "CONCAT":
+            return function(name, generateString(depth + 1), generateString(depth + 1));
+        case "SUBSTR":
+            // SUBSTR(s, position[, length])
+            if (Randomly.getBoolean()) {
+                call = function(name, generateString(depth + 1), smallInteger(-4, 6, depth));
+            } else {
+                call = function(name, generateString(depth + 1), smallInteger(-4, 6, depth),
+                        smallInteger(-1, 6, depth));
+            }
+            break;
+        case "LPAD":
+        case "RPAD":
+            // LPAD(s, n[, pad]); with bug7, RPAD gets a pad, as blanks at the end can make pairs of strings that
+            // compare equal
+            if (Randomly.getBoolean() && !(DamengBugs.bug7 && "RPAD".equals(name))) {
+                call = function(name, generateString(depth + 1), smallInteger(0, 12, depth));
+            } else {
+                call = function(name, generateString(depth + 1), smallInteger(0, 12, depth), generateString(depth + 1));
+            }
+            break;
+        case "REPLACE":
+            if (Randomly.getBoolean()) {
+                call = function(name, generateString(depth + 1), generateString(depth + 1));
+            } else {
+                call = function(name, generateString(depth + 1), generateString(depth + 1), generateString(depth + 1));
+            }
+            break;
+        case "TRANSLATE":
+            call = function(name, generateString(depth + 1), generateString(depth + 1), generateString(depth + 1));
+            break;
+        case "LEFT":
+        case "RIGHT":
+            call = function(name, generateString(depth + 1), smallInteger(-2, 6, depth));
+            break;
+        case "REPEAT":
+            call = function(name, generateString(depth + 1), smallInteger(0, 4, depth));
+            break;
+        case "INSERT":
+            // INSERT(s, position, length, t)
+            call = function(name, generateString(depth + 1), smallInteger(0, 6, depth), smallInteger(-1, 5, depth),
+                    generateString(depth + 1));
+            break;
+        case "CHR":
+            call = function(name, smallInteger(32, 127, depth));
+            break;
+        case "TO_CHAR":
+            return generateToChar(depth);
+        default:
+            return function(name, generateString(depth + 1));
+        }
+        // with bug7 or bug10, a function that can return '' or blanks returns NULL instead, so that neither gets
+        // stored
+        if (DamengBugs.bug7 || DamengBugs.bug10) {
+            return function("NULLIF", call, DamengConstant.createString(""));
+        }
+        return call;
+    }
+
+    private DamengExpression generateToChar(int depth) {
+        switch (Randomly.fromOptions(DamengDataType.INT, DamengDataType.DECIMAL, DamengDataType.DOUBLE,
+                DamengDataType.DATE, DamengDataType.TIME, DamengDataType.TIMESTAMP)) {
+        case INT:
+            if (Randomly.getBoolean()) {
+                return function("TO_CHAR", generateExpression(type(DamengDataType.INT), depth + 1),
+                        DamengConstant.createString(Randomly.fromOptions(TO_CHAR_NUMBER_FORMATS)));
+            }
+            return function("TO_CHAR", generateExpression(type(DamengDataType.INT), depth + 1));
+        case DECIMAL:
+        case DOUBLE:
+            return function("TO_CHAR", generateExpression(randomNumericType(), depth + 1));
+        case TIME:
+            if (Randomly.getBoolean()) {
+                return function("TO_CHAR", generateExpression(type(DamengDataType.TIME), depth + 1),
+                        DamengConstant.createString(Randomly.fromOptions(TO_CHAR_TIME_FORMATS)));
+            }
+            return function("TO_CHAR", generateExpression(type(DamengDataType.TIME), depth + 1));
+        default:
+            if (Randomly.getBoolean()) {
+                return function("TO_CHAR", generateDateOrTimestamp(depth + 1),
+                        DamengConstant.createString(Randomly.fromOptions(TO_CHAR_DATE_FORMATS)));
+            }
+            return function("TO_CHAR", generateDateOrTimestamp(depth + 1));
         }
     }
 
@@ -469,23 +693,46 @@ public final class DamengExpressionGenerator
                     Randomly.fromOptions(DamengBinaryArithmeticOperator.ADD, DamengBinaryArithmeticOperator.SUB));
         case FUNCTION:
             if (t == DamengDataType.TIMESTAMP) {
-                return generateCase(type, depth);
+                if (Randomly.getBoolean()) {
+                    // DATEADD returns a TIMESTAMP, also for a DATE
+                    return function("DATEADD", new DamengKeyword(Randomly.fromOptions(DATEADD_UNITS)),
+                            generateExpression(type(DamengDataType.INT), depth + 1),
+                            generateDateOrTimestamp(depth + 1));
+                }
+                return generateTruncOrRoundDatetime(type, depth);
             }
-            switch (Randomly.fromOptions("ADD_DAYS", "ADD_MONTHS", "LAST_DAY")) {
+            switch (Randomly.fromOptions("ADD_DAYS", "ADD_MONTHS", "LAST_DAY", "NEXT_DAY", "TRUNC_ROUND")) {
             case "ADD_DAYS":
                 return function("ADD_DAYS", generateDateOrTimestamp(depth + 1),
                         generateExpression(type(DamengDataType.INT), depth + 1));
             case "ADD_MONTHS":
                 return function("ADD_MONTHS", generateDateOrTimestamp(depth + 1),
                         generateExpression(type(DamengDataType.INT), depth + 1));
+            case "NEXT_DAY":
+                return function("NEXT_DAY", generateDateOrTimestamp(depth + 1),
+                        DamengConstant.createString(Randomly.fromOptions(DAY_NAMES)));
+            case "TRUNC_ROUND":
+                return generateTruncOrRoundDatetime(type, depth);
             default:
                 return function("LAST_DAY", generateDateOrTimestamp(depth + 1));
             }
         case CASE:
             return generateCase(type, depth);
+        case GENERIC_FUNCTION:
+            return generateGenericFunction(type, depth);
         default:
             throw new AssertionError();
         }
+    }
+
+    // TRUNC(d[, format]) and ROUND(d[, format]) keep the type of d: a DATE stays a DATE, a TIMESTAMP a TIMESTAMP
+    private DamengExpression generateTruncOrRoundDatetime(DamengCompositeDataType type, int depth) {
+        String name = Randomly.fromOptions("TRUNC", "ROUND");
+        if (Randomly.getBooleanWithRatherLowProbability()) {
+            return function(name, generateExpression(type, depth + 1));
+        }
+        return function(name, generateExpression(type, depth + 1),
+                DamengConstant.createString(Randomly.fromOptions(DATE_FORMATS)));
     }
 
     private DamengExpression generateCase(DamengCompositeDataType type, int depth) {
@@ -531,7 +778,11 @@ public final class DamengExpressionGenerator
             case TIMESTAMP:
                 return DamengConstant.createTypedNull(type.getType().name());
             case VARCHAR:
-                // a bare NULL is a number in "MIN(NULL)", which cannot be compared with a string ("Invalid number")
+                // a bare NULL is a number in "MIN(NULL)", which cannot be compared with a string ("Invalid number");
+                // with bug23, CAST(NULL AS VARCHAR(10)) is one too, in an aggregate in some places
+                if (DamengBugs.bug23) {
+                    return function("NULLIF", DamengConstant.createString("a"), DamengConstant.createString("a"));
+                }
                 return DamengConstant.createTypedNull("VARCHAR(10)");
             default:
                 return DamengConstant.createNull();

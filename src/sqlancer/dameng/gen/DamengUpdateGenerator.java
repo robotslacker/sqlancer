@@ -42,7 +42,10 @@ public class DamengUpdateGenerator extends AbstractUpdateGenerator<DamengColumn>
 
     @Override
     protected void updateValue(DamengColumn column) {
-        if (Randomly.getBoolean()) {
+        String nextval = DamengInsertGenerator.nextval(globalState, column);
+        if (nextval != null) {
+            sb.append(nextval);
+        } else if (Randomly.getBoolean()) {
             sb.append(DamengToStringVisitor.asString(gen.generateConstant(column.getType())));
         } else {
             sb.append(DamengToStringVisitor.asString(gen.generateExpression(column.getType())));

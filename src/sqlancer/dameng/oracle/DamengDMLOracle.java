@@ -172,7 +172,7 @@ public class DamengDMLOracle implements TestOracle<DamengGlobalState> {
             String value = DamengToStringVisitor.asString(
                     Randomly.getBoolean() ? gen.generateExpression(c.getType()) : gen.generateConstant(c.getType()));
             sets.add(c.getName() + " = " + value);
-            select.add(p == null ? value : "CASE WHEN " + p + " THEN " + value + " ELSE " + ref + " END");
+            select.add(p == null ? value : "CASE WHEN " + p + " THEN " + cast(value, c) + " ELSE " + ref + " END");
         }
         String where = p == null ? "" : " WHERE " + p;
         check.statement = "UPDATE " + name + " SET " + String.join(", ", sets) + where;
@@ -200,8 +200,8 @@ public class DamengDMLOracle implements TestOracle<DamengGlobalState> {
             for (DamengColumn c : table.getColumns()) {
                 String ref = name + "." + c.getName();
                 int i = merge.getSetColumns().indexOf(c);
-                select.add(i == -1 ? ref
-                        : "CASE WHEN " + matched + " THEN " + merge.getSetValues().get(i) + " ELSE " + ref + " END");
+                select.add(i == -1 ? ref : "CASE WHEN " + matched + " THEN " + cast(merge.getSetValues().get(i), c)
+                        + " ELSE " + ref + " END");
             }
             check.expectedInserts.add("INSERT INTO " + SCRATCH + " SELECT " + String.join(", ", select) + " FROM "
                     + name + " LEFT JOIN " + source + " ON (" + on + ")");
@@ -218,6 +218,12 @@ public class DamengDMLOracle implements TestOracle<DamengGlobalState> {
                     + ") SELECT " + String.join(", ", merge.getInsertValues()) + " FROM " + source + where);
         }
         return check;
+    }
+
+    // CASE WHEN p THEN e ELSE c END has the type that e and c have in common, which can lose digits (a DOUBLE e and a
+    // DECIMAL c make a DOUBLE), so e is cast to the column's type first, as storing it would convert it
+    private static String cast(String value, DamengColumn c) {
+        return "CAST(" + value + " AS " + c.getType().toDDL() + ")";
     }
 
     private long execute(Connection con, String sql) {

@@ -1,6 +1,7 @@
 # SQLancer for DM (Dameng / 达梦)
 
-Status: seven oracles (TLP_WHERE, NOREC, TLP_GROUP_BY, TLP_HAVING, TLP_DISTINCT, TLP_AGGREGATE, DML) run against DM V9
+Status: eight oracles (TLP_WHERE, NOREC, TLP_GROUP_BY, TLP_HAVING, TLP_DISTINCT, TLP_AGGREGATE, DML, SEQUENCE) run
+against DM V9
 (9.1.0.55, build 20261203). The DM bugs found so far are listed in [DamengBugs](DamengBugs.java), each with its
 issue; the generators avoid them while they are open.
 
@@ -22,15 +23,15 @@ On a slow link, run on the remote side with [scripts/dameng](../../../scripts/da
 queries).
 
 Options of `dameng`: `--oracle NAME` (several allowed; TLP_WHERE, NOREC, TLP_GROUP_BY, TLP_HAVING, TLP_DISTINCT,
-TLP_AGGREGATE, DML), `--connection-url=jdbc:dm://...` (overrides `--host`/`--port`, e.g. to add `socketTimeout`).
+TLP_AGGREGATE, DML, SEQUENCE), `--connection-url=jdbc:dm://...` (overrides `--host`/`--port`, e.g. to add `socketTimeout`).
 
 ## Design
 
 - **Isolation**: each SQLancer database (`database0`, `database1`, ... one per thread) is a DM *schema*.
   `createDatabase` runs `DROP SCHEMA <db> CASCADE`, `CREATE SCHEMA <db>`, `SET SCHEMA <db>`, retrying on deadlocks in
   the dictionary between threads. The user needs the privilege to create schemas.
-- **Schema reading**: one query each on `ALL_TAB_COLUMNS`, `ALL_VIEWS` and `ALL_INDEXES` filtered by `OWNER` = schema
-  name. View columns are typed by DM (e.g. `SUM` of an INT is a BIGINT); columns of other types are left out.
+- **Schema reading**: one query each on `ALL_TAB_COLUMNS`, `ALL_VIEWS`, `ALL_INDEXES` and `ALL_SEQUENCES` filtered by
+  the schema name. View columns are typed by DM (e.g. `SUM` of an INT is a BIGINT); columns of other types are left out.
 - **Types**: INT (INT/INTEGER/BIGINT/SMALLINT/TINYINT), DECIMAL (DECIMAL/NUMBER/NUMERIC(p,s)), DOUBLE
   (DOUBLE/REAL/FLOAT), VARCHAR (VARCHAR/VARCHAR2/CHAR(n)), BOOLEAN, DATE, TIME(p), TIMESTAMP/DATETIME(p).
 - **Predicates and BOOLEAN values** are kept apart, because DM keeps them apart: a predicate (comparison, IS NULL,
@@ -40,9 +41,20 @@ TLP_AGGREGATE, DML), `--connection-url=jdbc:dm://...` (overrides `--host`/`--por
 - **NULL**: typed (`CAST(NULL AS DATE)`) for every type but the numeric ones; a bare NULL is a number in DM
   (`NULL + 1`, `MIN(NULL)`), and a CASE whose results are all bare NULLs is not a condition.
 - **Expressions** (typed, every operand gets the type its operator expects): AND/OR/NOT, comparisons, IS [NOT] NULL,
-  [NOT] BETWEEN, [NOT] IN, [NOT] LIKE, `+ - * /` (no `/` on INT), unary `+ -`, `||`, searched CASE, ABS, MOD, CEIL,
-  FLOOR, ROUND, TRUNC, SIGN, UPPER, LOWER, TRIM, LTRIM, RTRIM; dates: `DATE/TIMESTAMP ± n` (days), ADD_DAYS,
-  ADD_MONTHS, LAST_DAY, EXTRACT, DATEDIFF. Random dates avoid 1582-10-05..14 (DM is Julian before 1582-10-15).
+  [NOT] BETWEEN, [NOT] IN, [NOT] LIKE, `+ - * /` (no `/` on INT), unary `+ -`, `||`, searched CASE, and built-in
+  functions:
+  - any type: COALESCE, NVL, IFNULL, NULLIF, GREATEST, LEAST, NVL2, DECODE (arguments of one type category);
+  - integers: ABS, MOD, SIGN, LENGTH, INSTR, LOCATE, ASCII, BITAND, YEAR, MONTH, DAY, QUARTER, DAYOFYEAR, DAYOFWEEK,
+    WEEK, HOUR, MINUTE, SECOND, EXTRACT, DATEDIFF;
+  - other numbers: CEIL/CEILING, FLOOR, ROUND/TRUNC (with or without digits), POWER, SQRT, EXP, LN, LOG10, LOG,
+    MONTHS_BETWEEN;
+  - strings: UPPER, LOWER, TRIM, LTRIM, RTRIM, REVERSE, INITCAP, CONCAT, SUBSTR, LPAD, RPAD, REPLACE, TRANSLATE, LEFT,
+    RIGHT, REPEAT, INSERT, CHR, TO_CHAR (numbers and datetimes, with or without a format);
+  - datetimes: `DATE/TIMESTAMP ± n` (days), ADD_DAYS, ADD_MONTHS, LAST_DAY, NEXT_DAY, TRUNC/ROUND with a format,
+    DATEADD.
+
+  Lengths, positions and digits are mostly small constants. Domain errors (`SQRT(-1)`, `CHR(256)`) are expected
+  errors. Random dates avoid 1582-10-05..14 (DM is Julian before 1582-10-15).
 - **Subqueries** (in WHERE, select lists and other subqueries, nested up to two levels): `[NOT] EXISTS`,
   `x [NOT] IN (SELECT ...)`, `x op ANY|ALL (SELECT ...)`, and scalar subqueries, which always select an aggregate
   (MAX, MIN, SUM, COUNT) since DM rejects a scalar subquery returning several rows. The subquery's table gets the
@@ -52,7 +64,8 @@ TLP_AGGREGATE, DML), `--connection-url=jdbc:dm://...` (overrides `--host`/`--por
   other column only inside MAX/MIN/SUM/COUNT.
 - **Statements**: CREATE TABLE (NOT NULL, UNIQUE, table-level PRIMARY KEY/UNIQUE), INSERT (single and multi-row
   VALUES), UPDATE, DELETE, MERGE INTO (source: table, view or derived table, the target itself included; WHEN
-  MATCHED THEN UPDATE ... [WHERE] [DELETE WHERE], WHEN NOT MATCHED THEN INSERT ... [WHERE]), CREATE [UNIQUE] INDEX, CREATE VIEW (plain: expressions, DISTINCT, WHERE; or grouped:
+  MATCHED THEN UPDATE ... [WHERE] [DELETE WHERE], WHEN NOT MATCHED THEN INSERT ... [WHERE]), CREATE [UNIQUE] INDEX, CREATE
+  SEQUENCE and ALTER SEQUENCE (INSERT and UPDATE use `seq.NEXTVAL` now and then), CREATE VIEW (plain: expressions, DISTINCT, WHERE; or grouped:
   GROUP BY, aggregates, HAVING; over tables and other views), COMMIT.
 - **Queries**: joins INNER/LEFT/RIGHT/FULL OUTER/CROSS; Oracle-style `OFFSET n ROWS FETCH FIRST n ROWS ONLY` in the
   visitor (no generator uses it yet).
@@ -62,12 +75,16 @@ TLP_AGGREGATE, DML), `--connection-url=jdbc:dm://...` (overrides `--host`/`--por
   DML checks a DELETE, UPDATE or MERGE in a transaction that it rolls back: the table afterwards must hold the rows
   that an INSERT ... SELECT over the old rows put into a scratch table (DMLX), and the affected row count must equal
   a COUNT(*) query.
+  SEQUENCE checks the values of a sequence with random options (small ranges that cycle, bounds and increments near
+  the limits of BIGINT) against a model of the semantics in the DM SQL manual (3.10): NEXTVAL from DUAL, one per row
+  of `SELECT seq.NEXTVAL FROM t WHERE p`, of INSERT ... SELECT, multi-row INSERT ... VALUES and UPDATE, CURRVAL, and
+  ALTER SEQUENCE (INCREMENT BY, MIN/MAXVALUE, CYCLE, CACHE, CURRENT VALUE, RESTART) in between.
 
 ## Next steps
 
-- Derived tables in FROM, set operations (UNION/INTERSECT/MINUS), ORDER BY with FETCH FIRST, window functions.
-- More types and functions: CHAR padding semantics, BINARY/VARBINARY, CLOB in limited places, CAST, string and
-  numeric functions.
+- Set operations (UNION/INTERSECT/MINUS) in queries, ORDER BY with FETCH FIRST, ROWNUM, CONNECT BY.
+- More types and functions: CHAR padding semantics, BINARY/VARBINARY, CLOB in limited places, CAST, TO_NUMBER/TO_DATE,
+  regular expression functions, IDENTITY columns.
 - Oracles: PQS once there is an expression evaluator, CERT/EET.
 - DM-specific features: HUGE tables, clustered primary keys (`CLUSTER PRIMARY KEY`), `COMPATIBLE_MODE` variations,
   hints, statistics (`DBMS_STATS`/`SP_` procedures), partitions.

@@ -138,8 +138,9 @@ public final class DamengMergeGenerator {
         List<DamengColumn> onColumns = new ArrayList<>(targetColumns);
         onColumns.removeAll(setColumns);
         List<DamengColumn> onSourceColumns = sourceColumns;
-        if (DamengBugs.bug18 && base.equals(target)) {
-            // robotslacker/sqlancer#18: when the source is the target table, DM takes its columns for the target's
+        if (DamengBugs.bug18 && (base.equals(target) || base.isView())) {
+            // robotslacker/sqlancer#18: when the source is the target table (or a view, which may be over it), DM takes
+            // its columns for the target's
             List<String> setNames = setColumns.stream().map(DamengColumn::getName).collect(Collectors.toList());
             onSourceColumns = sourceColumns.stream().filter(c -> !setNames.contains(c.getName()))
                     .collect(Collectors.toList());

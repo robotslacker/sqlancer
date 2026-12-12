@@ -22,6 +22,7 @@ import sqlancer.dameng.gen.DamengDeleteGenerator;
 import sqlancer.dameng.gen.DamengIndexGenerator;
 import sqlancer.dameng.gen.DamengInsertGenerator;
 import sqlancer.dameng.gen.DamengMergeGenerator;
+import sqlancer.dameng.gen.DamengSequenceGenerator;
 import sqlancer.dameng.gen.DamengTableGenerator;
 import sqlancer.dameng.gen.DamengUpdateGenerator;
 import sqlancer.dameng.gen.DamengViewGenerator;
@@ -48,6 +49,8 @@ public class DamengProvider extends SQLProviderAdapter<DamengProvider.DamengGlob
         MERGE(DamengMergeGenerator::getQuery), //
         CREATE_INDEX(DamengIndexGenerator::getQuery), //
         CREATE_VIEW(DamengViewGenerator::getQuery), //
+        CREATE_SEQUENCE(DamengSequenceGenerator::create), //
+        ALTER_SEQUENCE(DamengSequenceGenerator::alter), //
         COMMIT((g) -> new SQLQueryAdapter("COMMIT"));
 
         private final SQLQueryProvider<DamengGlobalState> sqlQueryProvider;
@@ -74,7 +77,10 @@ public class DamengProvider extends SQLProviderAdapter<DamengProvider.DamengGlob
         case CREATE_INDEX:
             return r.getInteger(0, 3);
         case CREATE_VIEW:
+        case CREATE_SEQUENCE:
             return r.getInteger(0, 2);
+        case ALTER_SEQUENCE:
+            return r.getInteger(0, 3);
         case COMMIT:
             return r.getInteger(0, 2);
         default:

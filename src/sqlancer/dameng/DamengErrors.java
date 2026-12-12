@@ -25,8 +25,16 @@ public final class DamengErrors {
         errors.add("Datetime overflow"); // [-6112]
         // [-6166], instead of "Datetime overflow", for some overflows in an uncorrelated subquery over a view
         errors.add("SSS exec abort");
+        // [-6115], instead of "Datetime overflow", for TIMESTAMP + (CASE ... ELSE LEAST(NULL, 1) END) out of range
+        errors.add("Invalid interval data");
         errors.add("year must be between"); // [-6132] year must be between -4713 and +9999, and not be 0
         errors.add("Invalid datetime value"); // [-6118]
+        // [-6860] a function argument out of its domain: SQRT(-1), LN(0), POWER(-1, 0.5), CHR(256), REPEAT('a', -1),
+        // INSTR(s, t, 1, 0)
+        errors.add("Invalid parameter value");
+        errors.add("String truncated"); // [-6108] a string longer than 32767 bytes: LPAD('a', 100000)
+        // a broken multi-byte character, e.g. from CHR(129) in GB18030, in LIKE
+        errors.add("String not integrated");
         return errors;
     }
 
@@ -51,6 +59,9 @@ public final class DamengErrors {
         errors.add("Invalid datetime value");
         errors.add("Violate not null constraint"); // Violate not null constraint on [C1]
         errors.add("Violate unique constraint"); // Violate unique constraint on [T1][C0]
+        errors.add("Invalid parameter value");
+        errors.add("String truncated");
+        errors.add("Sequence overflow"); // [-7069] NEXTVAL of a NOCYCLE sequence past its bound
         return errors;
     }
 
@@ -63,6 +74,18 @@ public final class DamengErrors {
         addInsertUpdateErrors(errors);
         // [-5004] a target row matches more than one source row
         errors.add("Unable to get a stable set of rows in the source table");
+    }
+
+    // Errors of CREATE SEQUENCE and ALTER SEQUENCE with options that do not fit together.
+    public static void addSequenceErrors(ExpectedErrors errors) {
+        errors.add("Sequence minvalue more than cur val"); // [-3605] ...maxvalue less than cur val
+        errors.add("The increment of sequence is invalid"); // [-3601] INCREMENT BY 0
+        errors.add("Invalid sequence property"); // [-3602] MINVALUE >= MAXVALUE, CACHE larger than a cycle
+        errors.add("Sequence increment must be not more than maxvalue minus minvalue"); // [-3606]
+        // ALTER SEQUENCE ... INCREMENT BY before the first NEXTVAL moves the start value by the difference of the
+        // increments, which can leave BIGINT
+        errors.add("Data overflow");
+        errors.add("already exists");
     }
 
     public static void addIndexErrors(ExpectedErrors errors) {

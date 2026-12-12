@@ -21,6 +21,9 @@ import sqlancer.dameng.DamengProvider.DamengGlobalState;
 
 public class DamengSchema extends AbstractSchema<DamengGlobalState, DamengSchema.DamengTable> {
 
+    // the names of the sequences in the schema
+    private final List<String> sequences;
+
     /**
      * The type categories the expression generator works with. DM separates predicates from values: a comparison, IS
      * NULL, LIKE, AND, OR or NOT is a PREDICATE, which can only stand where a condition is expected (WHERE, ON, CASE
@@ -170,8 +173,22 @@ public class DamengSchema extends AbstractSchema<DamengGlobalState, DamengSchema
 
     }
 
-    public DamengSchema(List<DamengTable> databaseTables) {
+    public DamengSchema(List<DamengTable> databaseTables, List<String> sequences) {
         super(databaseTables);
+        this.sequences = sequences;
+    }
+
+    public List<String> getSequences() {
+        return sequences;
+    }
+
+    public String getFreeSequenceName() {
+        for (int i = 0;; i++) {
+            String name = "SEQ" + i;
+            if (!sequences.contains(name)) {
+                return name;
+            }
+        }
     }
 
     public DamengTables getRandomTableNonEmptyTables() {
@@ -180,7 +197,8 @@ public class DamengSchema extends AbstractSchema<DamengGlobalState, DamengSchema
 
     /**
      * Reads the tables of the schema named after the database from DM's Oracle-compatible dictionary views, with one
-     * query for the columns, one for the views and one for the indexes, to keep round trips few on a slow link.
+     * query for the columns, one for the views, one for the indexes and one for the sequences, to keep round trips few
+     * on a slow link.
      *
      * TODO(dameng): check that ALL_TAB_COLUMNS.OWNER holds the schema name (and not the schema's owning user) on the
      * target version.
@@ -235,6 +253,15 @@ public class DamengSchema extends AbstractSchema<DamengGlobalState, DamengSchema
                 }
             }
         }
+        List<String> sequences = new ArrayList<>();
+        try (Statement s = con.createStatement()) {
+            try (ResultSet rs = s.executeQuery(
+                    String.format("SELECT SEQUENCE_NAME FROM ALL_SEQUENCES WHERE SEQUENCE_OWNER = '%s'", owner))) {
+                while (rs.next()) {
+                    sequences.add(rs.getString(1));
+                }
+            }
+        }
         List<DamengTable> tables = new ArrayList<>();
         for (Map.Entry<String, List<DamengColumn>> e : columnsByTable.entrySet()) {
             List<TableIndex> indexes = indexesByTable.getOrDefault(e.getKey(), new ArrayList<>());
@@ -244,7 +271,7 @@ public class DamengSchema extends AbstractSchema<DamengGlobalState, DamengSchema
             }
             tables.add(t);
         }
-        return new DamengSchema(tables);
+        return new DamengSchema(tables, sequences);
     }
 
     static DamengCompositeDataType toType(String dataType, int length, int precision, int scale) {

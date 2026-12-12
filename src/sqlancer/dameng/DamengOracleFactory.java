@@ -10,6 +10,7 @@ import sqlancer.common.query.ExpectedErrors;
 import sqlancer.dameng.DamengProvider.DamengGlobalState;
 import sqlancer.dameng.gen.DamengExpressionGenerator;
 import sqlancer.dameng.oracle.DamengDMLOracle;
+import sqlancer.dameng.oracle.DamengSequenceOracle;
 import sqlancer.dameng.oracle.DamengTLPAggregateOracle;
 import sqlancer.dameng.oracle.DamengTLPDistinctOracle;
 import sqlancer.dameng.oracle.DamengTLPGroupByOracle;
@@ -63,6 +64,12 @@ public enum DamengOracleFactory implements OracleFactory<DamengGlobalState> {
         @Override
         public TestOracle<DamengGlobalState> create(DamengGlobalState globalState) throws SQLException {
             return new DamengDMLOracle(globalState);
+        }
+    },
+    SEQUENCE {
+        @Override
+        public TestOracle<DamengGlobalState> create(DamengGlobalState globalState) throws SQLException {
+            return new DamengSequenceOracle(globalState);
         }
     };
 
