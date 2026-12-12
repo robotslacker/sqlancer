@@ -7,6 +7,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import sqlancer.IgnoreMeException;
@@ -43,6 +44,7 @@ import sqlancer.dameng.gen.DamengMergeGenerator;
 public class DamengDMLOracle implements TestOracle<DamengGlobalState> {
 
     static final String SCRATCH = "DMLX";
+    private static final Pattern NEGATIVE_ZERO = Pattern.compile("-0(\\.0*)?([eE][+-]?0+)?");
 
     private final DamengGlobalState state;
     private final ExpectedErrors errors = new ExpectedErrors();
@@ -245,7 +247,12 @@ public class DamengDMLOracle implements TestOracle<DamengGlobalState> {
                     if (i != 1) {
                         sb.append(" | ");
                     }
-                    sb.append(rs.getString(i));
+                    String value = rs.getString(i);
+                    // a computed -0.0 can be stored as -0.0 or as 0.0, which are equal
+                    if (value != null && NEGATIVE_ZERO.matcher(value).matches()) {
+                        value = value.substring(1);
+                    }
+                    sb.append(value);
                 }
                 rows.add(sb.toString());
             }

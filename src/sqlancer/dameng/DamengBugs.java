@@ -76,6 +76,10 @@ public final class DamengBugs {
     // the ON condition of a MERGE whose source is over the target refers to no source column named like a set column
     public static boolean bug18 = true;
 
+    // https://github.com/robotslacker/sqlancer/issues/20: in a MERGE with an UPDATE clause, subqueries in the INSERT
+    // clause (VALUES or WHERE) see the rows that the UPDATE clause changed; such INSERT clauses get no subqueries
+    public static boolean bug20 = true;
+
     private DamengBugs() {
     }
 

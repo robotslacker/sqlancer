@@ -165,6 +165,10 @@ public final class DamengMergeGenerator {
         if (insert) {
             // the VALUES and the WHERE of the INSERT clause can only refer to the source
             DamengExpressionGenerator gen = gen(sourceColumns, false);
+            // robotslacker/sqlancer#20: subqueries in the INSERT clause see the rows that the UPDATE clause changed
+            if (DamengBugs.bug20 && update) {
+                gen.withoutSubqueries();
+            }
             List<DamengColumn> subset = Randomly.nonEmptySubset(targetColumns);
             insertColumns = targetColumns.stream().filter(subset::contains).collect(Collectors.toList());
             for (DamengColumn c : insertColumns) {
