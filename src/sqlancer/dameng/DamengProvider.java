@@ -21,6 +21,7 @@ import sqlancer.common.query.SQLQueryProvider;
 import sqlancer.dameng.gen.DamengDeleteGenerator;
 import sqlancer.dameng.gen.DamengIndexGenerator;
 import sqlancer.dameng.gen.DamengInsertGenerator;
+import sqlancer.dameng.gen.DamengMergeGenerator;
 import sqlancer.dameng.gen.DamengTableGenerator;
 import sqlancer.dameng.gen.DamengUpdateGenerator;
 import sqlancer.dameng.gen.DamengViewGenerator;
@@ -44,6 +45,7 @@ public class DamengProvider extends SQLProviderAdapter<DamengProvider.DamengGlob
         INSERT(DamengInsertGenerator::getQuery), //
         UPDATE(DamengUpdateGenerator::getQuery), //
         DELETE(DamengDeleteGenerator::getQuery), //
+        MERGE(DamengMergeGenerator::getQuery), //
         CREATE_INDEX(DamengIndexGenerator::getQuery), //
         CREATE_VIEW(DamengViewGenerator::getQuery), //
         COMMIT((g) -> new SQLQueryAdapter("COMMIT"));
@@ -67,6 +69,7 @@ public class DamengProvider extends SQLProviderAdapter<DamengProvider.DamengGlob
             return r.getInteger(0, globalState.getOptions().getMaxNumberInserts());
         case UPDATE:
         case DELETE:
+        case MERGE:
             return r.getInteger(0, 5);
         case CREATE_INDEX:
             return r.getInteger(0, 3);
@@ -132,7 +135,7 @@ public class DamengProvider extends SQLProviderAdapter<DamengProvider.DamengGlob
         }
         globalState.getState().logStatement("CREATE SCHEMA " + schemaName);
         globalState.getState().logStatement("SET SCHEMA " + schemaName);
-        return new SQLConnection(con);
+        return new DamengConnection(con);
     }
 
     // Drops and re-creates the schema of a database. Threads that do this at the same time can deadlock in DM's data

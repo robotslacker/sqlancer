@@ -58,6 +58,13 @@ public final class DamengErrors {
         errors.addAll(getInsertUpdateErrors());
     }
 
+    public static void addMergeErrors(ExpectedErrors errors) {
+        addExpressionErrors(errors);
+        addInsertUpdateErrors(errors);
+        // [-5004] a target row matches more than one source row
+        errors.add("Unable to get a stable set of rows in the source table");
+    }
+
     public static void addIndexErrors(ExpectedErrors errors) {
         errors.add("such column list already indexed");
         errors.add("Violate unique constraint"); // CREATE UNIQUE INDEX on duplicate values

@@ -6,7 +6,8 @@ package sqlancer.dameng;
  *
  * <p>
  * Open bugs without a workaround (rare enough not to need one): #1 (year 0 from date arithmetic), #17 (an error in
- * UNION ALL branches is swallowed and the outer SUM is NULL).
+ * UNION ALL branches is swallowed and the outer SUM is NULL), #19 (MERGE fails with "Data overflow" on the largest
+ * DOUBLE literal, an expected error).
  */
 public final class DamengBugs {
 
@@ -69,6 +70,11 @@ public final class DamengBugs {
     // wrong rows (TLP partitions), with ON ... LIKE ... or with an ON clause that matches no row; joins with a view
     // (or a common table expression) are not outer joins
     public static boolean bug16 = true;
+
+    // https://github.com/robotslacker/sqlancer/issues/18: in MERGE INTO t USING (a source over t) s ON (... s.c ...),
+    // DM takes s.c for t.c and refuses to update t.c ([-4064] Columns referenced in the ON Clause cannot be updated);
+    // the ON condition of a MERGE whose source is over the target refers to no source column named like a set column
+    public static boolean bug18 = true;
 
     private DamengBugs() {
     }

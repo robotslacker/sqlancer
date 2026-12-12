@@ -1,6 +1,6 @@
 # SQLancer for DM (Dameng / 达梦)
 
-Status: six oracles (TLP_WHERE, NOREC, TLP_GROUP_BY, TLP_HAVING, TLP_DISTINCT, TLP_AGGREGATE) run against DM V9
+Status: seven oracles (TLP_WHERE, NOREC, TLP_GROUP_BY, TLP_HAVING, TLP_DISTINCT, TLP_AGGREGATE, DML) run against DM V9
 (9.1.0.55, build 20261203). The DM bugs found so far are listed in [DamengBugs](DamengBugs.java), each with its
 issue; the generators avoid them while they are open.
 
@@ -22,7 +22,7 @@ On a slow link, run on the remote side with [scripts/dameng](../../../scripts/da
 queries).
 
 Options of `dameng`: `--oracle NAME` (several allowed; TLP_WHERE, NOREC, TLP_GROUP_BY, TLP_HAVING, TLP_DISTINCT,
-TLP_AGGREGATE), `--connection-url=jdbc:dm://...` (overrides `--host`/`--port`, e.g. to add `socketTimeout`).
+TLP_AGGREGATE, DML), `--connection-url=jdbc:dm://...` (overrides `--host`/`--port`, e.g. to add `socketTimeout`).
 
 ## Design
 
@@ -51,13 +51,17 @@ TLP_AGGREGATE), `--connection-url=jdbc:dm://...` (overrides `--host`/`--port`, e
 - **Aggregate mode** of the generator, for HAVING and grouped views: grouping columns can be used as they are, every
   other column only inside MAX/MIN/SUM/COUNT.
 - **Statements**: CREATE TABLE (NOT NULL, UNIQUE, table-level PRIMARY KEY/UNIQUE), INSERT (single and multi-row
-  VALUES), UPDATE, DELETE, CREATE [UNIQUE] INDEX, CREATE VIEW (plain: expressions, DISTINCT, WHERE; or grouped:
+  VALUES), UPDATE, DELETE, MERGE INTO (source: table, view or derived table, the target itself included; WHEN
+  MATCHED THEN UPDATE ... [WHERE] [DELETE WHERE], WHEN NOT MATCHED THEN INSERT ... [WHERE]), CREATE [UNIQUE] INDEX, CREATE VIEW (plain: expressions, DISTINCT, WHERE; or grouped:
   GROUP BY, aggregates, HAVING; over tables and other views), COMMIT.
 - **Queries**: joins INNER/LEFT/RIGHT/FULL OUTER/CROSS; Oracle-style `OFFSET n ROWS FETCH FIRST n ROWS ONLY` in the
   visitor (no generator uses it yet).
 - **Oracles**: TLP_WHERE and NOREC are the generic ones from `sqlancer.common.oracle`; the others are in `oracle/`:
   TLP_GROUP_BY and TLP_DISTINCT (distinct rows = UNION of the partitions), TLP_HAVING (partitions the groups by a
   HAVING predicate), TLP_AGGREGATE (MIN of MINs, MAX of MAXs, SUM of SUMs, SUM of COUNTs over the partitions).
+  DML checks a DELETE, UPDATE or MERGE in a transaction that it rolls back: the table afterwards must hold the rows
+  that an INSERT ... SELECT over the old rows put into a scratch table (DMLX), and the affected row count must equal
+  a COUNT(*) query.
 
 ## Next steps
 

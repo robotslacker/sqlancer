@@ -167,7 +167,20 @@ public final class DamengExpressionGenerator
 
     private DamengTable randomAliasedTable() {
         DamengTable source = Randomly.fromList(globalState.getSchema().getDatabaseTables());
-        String alias = "S" + (subqueryDepth + 1);
+        return aliasedTable(source, "S" + (subqueryDepth + 1));
+    }
+
+    /**
+     * A copy of a table or view under an alias, whose columns refer to it by the alias; its FROM item is "T0 alias".
+     *
+     * @param source
+     *            the table or view
+     * @param alias
+     *            the alias
+     *
+     * @return the aliased copy
+     */
+    public static DamengTable aliasedTable(DamengTable source, String alias) {
         List<DamengColumn> aliasedColumns = source.getColumns().stream()
                 .map(c -> new DamengColumn(c.getName(), null, c.getType())).collect(Collectors.toList());
         DamengTable aliased = new DamengTable(alias, aliasedColumns, new ArrayList<>(), source.isView());
@@ -667,6 +680,16 @@ public final class DamengExpressionGenerator
 
     public List<DamengColumn> getColumns() {
         return columns;
+    }
+
+    /**
+     * Makes this generator generate no subqueries.
+     *
+     * @return this generator
+     */
+    public DamengExpressionGenerator withoutSubqueries() {
+        subqueryDepth = MAX_SUBQUERY_DEPTH;
+        return this;
     }
 
     // --- common table expressions and window functions ---
