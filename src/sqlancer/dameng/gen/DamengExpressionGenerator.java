@@ -653,7 +653,13 @@ public final class DamengExpressionGenerator
         this.tables = new ArrayList<>(tables.getTables());
         commonTableExpressions = new ArrayList<>();
         if (Randomly.getNotCachedInteger(0, 4) == 0) {
-            int nr = Randomly.getBoolean() ? 1 : 2;
+            // the common table expressions join at most two of the tables, so that the cross join stays small
+            while (this.tables.size() > 2 || this.tables.size() > 1 && Randomly.getBoolean()) {
+                this.tables.remove((int) Randomly.getNotCachedInteger(0, this.tables.size()));
+            }
+            this.columns = this.tables.stream().flatMap(t -> t.getColumns().stream())
+                    .collect(Collectors.toCollection(ArrayList::new));
+            int nr = Randomly.getBooleanWithRatherLowProbability() ? 2 : 1;
             for (int i = 0; i < nr; i++) {
                 DamengCommonTableExpression cte = generateCommonTableExpression(i);
                 commonTableExpressions.add(cte);

@@ -70,9 +70,34 @@ public class DamengTLPAggregateOracle extends DamengTLPBase {
 
         state.getState().getLocalState().log(
                 "--" + originalQuery + ";\n--" + metamorphicQuery + ";\n-- " + firstResult + "\n-- " + secondResult);
-        if (!sameValue(firstResult, secondResult)) {
+        if (!sameValue(firstResult, secondResult) && !(aggregate == Aggregate.SUM
+                && withinRounding(firstResult, secondResult, arg, originalQuery, call))) {
             throw new AssertionError("the aggregate results mismatch: " + firstResult + " vs. " + secondResult);
         }
+    }
+
+    // A DOUBLE sum whose terms cancel out (1E10 - 1E10 + 0.001) can be off by much more than its own magnitude: the
+    // rounding error is relative to the terms, so the tolerance is relative to the sum of their absolute values.
+    private boolean withinRounding(String a, String b, DamengExpression arg, String originalQuery,
+            DamengExpression call) throws SQLException {
+        if (a == null || b == null) {
+            return false;
+        }
+        double x;
+        double y;
+        try {
+            x = Double.parseDouble(a);
+            y = Double.parseDouble(b);
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        String absCall = "SUM(ABS(" + DamengToStringVisitor.asString(arg) + "))";
+        String scaleQuery = originalQuery.replace(DamengToStringVisitor.asString(call), absCall);
+        String scale = getAggregateResult(scaleQuery);
+        if (scale == null) {
+            return false;
+        }
+        return Math.abs(x - y) <= 1e-9 * Double.parseDouble(scale);
     }
 
     private static boolean sameValue(String a, String b) {
